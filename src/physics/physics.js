@@ -799,3 +799,39 @@ share({
   get enemyEnsureNav(){ return enemyEnsureNav; }, set enemyEnsureNav(v){ enemyEnsureNav = v; },
   get enemyResetRace(){ return enemyResetRace; }, set enemyResetRace(v){ enemyResetRace = v; },
 });
+
+/* [COUNTDOWN-INPUT] */
+function stagePlayer(){              // put the rider on the start line
+  rebuildLevelHeights();
+  Object.assign(P, { x:150, y:GROUND_Y, prevY:GROUND_Y, vx:0, vy:0, facing:1, onGround:true,
+    standOn:null, animT:0, coyote:0, jumpBuf:0, landT:0, boostT:0, lockT:0, revT:0, revving:false });
+  camX = 0; exhaustTimer = 0; particles = []; popups = []; orders = [];
+  recalcTargetedCustomers(); recalcCustomerOrdersMap();
+}
+function countdownStep(dt){          // never changes P.x / P.y
+  const dir = (right() ? 1 : 0) - (left() ? 1 : 0);
+  if(dir) P.facing = dir;
+  P.revving = dir !== 0;
+  P.revT += dt;
+  P.animT += dt * (dir ? 2.6 : 1);
+  if(P.jumpBuf === JUMP_BUFFER) P.landT = 0.24;      // fresh press: crouch
+  if(P.jumpBuf > 0) P.jumpBuf -= dt;                 // a late press still jumps at GO
+  if(P.landT > 0) P.landT -= dt;
+  exhaustTimer -= dt;
+  if(exhaustTimer <= 0){
+    exhaustTimer = dir ? 0.06 : 0.35;
+    spawnParticle(P.x - 45 * P.facing, P.y - 14, 'rgba(90,90,95,0.45)', dir ? 60 : 30, true);
+  }
+  updateParticles(dt);
+  updateScooterSound(dir ? 0.6 : 0, true);
+}
+function launchFromCountdown(){
+  const facing = P.facing, jumpBuf = P.jumpBuf;
+  resetGame(true);                   // keeps fingers that are already down
+  P.facing = facing; P.jumpBuf = Math.max(0, jumpBuf); P.revT = 0; P.revving = false;
+}
+share({
+  get stagePlayer(){ return stagePlayer; },
+  get countdownStep(){ return countdownStep; },
+  get launchFromCountdown(){ return launchFromCountdown; },
+});

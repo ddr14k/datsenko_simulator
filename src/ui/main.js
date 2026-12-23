@@ -65,6 +65,7 @@ function startGameCountdown(){
   const screen = document.getElementById('countdownScreen');
   const number = document.getElementById('countdownNumber');
   const caption = document.getElementById('countdownCaption');
+  stagePlayer();
   let seconds = 3;
   number.textContent = seconds;
   caption.textContent = 'GET READY!';
@@ -80,7 +81,7 @@ function startGameCountdown(){
     clearInterval(countdownInterval);
     countdownInterval = null;
     screen.style.display = 'none';
-    resetGame();
+    launchFromCountdown();
     if(document.hidden || !document.hasFocus()) autoPause();
   }, 1000);
 }
@@ -156,11 +157,13 @@ function frame(t){
     let nSteps = 0;
     while(running && acc >= STEP && nSteps < 5){ update(STEP); acc -= STEP; nSteps++; }
     if(!running || acc >= STEP) acc = 0;
+  } else if(countdownInterval !== null){
+    countdownStep(ft);
   } else {
     muteScooterSound();
   }
   updateRainSound();
-  const idle = !running || paused;
+  const idle = (!running && countdownInterval === null) || paused;
   if(idle ? t - lastRenderT >= 100 : (fpsCapMs === 0 || t >= nextRenderT - 2)){
     if(!idle && fpsCapMs !== 0) nextRenderT = Math.max(nextRenderT + fpsCapMs, t);
     lastRenderT = t; render(); renderCount++;
@@ -708,7 +711,7 @@ document.addEventListener('fullscreenchange', () => {
 
   async function warmup(){
     const sounds = [pickupMp3, startMp3, startMp3Alt, noOrdersMp3, fallMp3, rainMp3A, rainMp3B];
-    const bg = season === 'winter' ? 'assets/img/background_winter.jpeg' : 'assets/img/background.webp';
+    const bg = season === 'winter' ? 'assets/img/background_winter.jpeg' : 'assets/img/background.jpeg';
     const loads = [
       ['images', atlas], ['images', () => image('assets/img/logo.png')], ['images', () => image(bg)],
       ['fonts', () => document.fonts ? document.fonts.ready : Promise.resolve()],

@@ -237,12 +237,24 @@ function drawParallax(layer, factor, baseY){
   }
 }
 
+function drawTree(x, k){
+  ctx.save(); ctx.translate(x, GROUND_Y); ctx.scale(k, k);
+  ctx.fillStyle='#6b4a32'; ctx.fillRect(-4, -46, 8, 46);
+  ctx.fillStyle=seasonPal.leaf;
+  for(const [cx, cy, r] of [[0,-62,26], [-18,-50,18], [18,-50,18]]){
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI*2); ctx.fill();
+  }
+  ctx.restore();
+}
+
 function drawStreetProps(lamps){
   for(const g of grounds){
     // [OPT] Обчислюємо видимий діапазон і не ітеруємо зайве
     const visStart = Math.max(g.x + 80, camX - 100);
     const visEnd   = Math.min(g.x + g.w - 40, camX + W + 100);
     if(visStart >= visEnd) continue;
+    const tx = g.x + 830;
+    if(!lamps && tx < g.x + g.w - 40 && tx > camX - 100 && tx < camX + W + 100) drawTree(tx, 1.35);
     const firstIdx = Math.ceil((visStart - (g.x + 80)) / 300);
     for(let idx = firstIdx, x = g.x + 80 + firstIdx*300; x < visEnd; idx++, x += 300){
       if((idx % 2 === 0) !== !!lamps) continue;
@@ -252,12 +264,7 @@ function drawStreetProps(lamps){
         snowCap(x-3, GROUND_Y-113, 34, 4);
         ctx.fillStyle='#ffe9a0'; ctx.beginPath(); ctx.ellipse(x+28, GROUND_Y-100, 9, 6, 0,0,7); ctx.fill();
       } else {
-        ctx.fillStyle='#6b4a32'; ctx.fillRect(x-4, GROUND_Y-46, 8, 46);
-        ctx.fillStyle=seasonPal.leaf;
-        // Кожне коло малюємо окремим шляхом, щоб у кроні не вирізався «клин»
-        ctx.beginPath(); ctx.arc(x, GROUND_Y-62, 26, 0, Math.PI*2); ctx.fill();
-        ctx.beginPath(); ctx.arc(x-18, GROUND_Y-50, 18, 0, Math.PI*2); ctx.fill();
-        ctx.beginPath(); ctx.arc(x+18, GROUND_Y-50, 18, 0, Math.PI*2); ctx.fill();
+        drawTree(x, [1, 1.35, 1.8, 2.3][((idx >> 1) + (Math.abs(g.x) / 50 | 0)) % 4]);
       }
     }
   }
@@ -533,7 +540,7 @@ function drawRider(){
     bob = Math.abs(Math.sin(P.animT * 14)) * 1.5;
     if(spd > 210) tilt = 0.03;
   } else {
-    bob = (Math.sin(shiftT * 16) + 1) * 0.4;
+    bob = (Math.sin((P.revT || shiftT) * (P.revving ? 40 : 16)) + 1) * (P.revving ? 1.1 : 0.4);
   }
   ctx.save();
   if(P.lockT > 0) ctx.globalAlpha = Math.floor(shiftT * 8) % 2 ? 0.45 : 0.85;

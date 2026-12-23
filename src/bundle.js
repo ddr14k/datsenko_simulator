@@ -935,9 +935,9 @@ function finishShift(winner){
   updateHUD();
 }
 
-function resetGame(){
+function resetGame(keepInput){
   rebuildLevelHeights();
-  clearTouchButtons();
+  if(!keepInput) clearTouchButtons();
   Object.assign(P, {
     x:150, y:GROUND_Y, vx:0, vy:0, facing:1, onGround:true, standOn:null,
     animT:0, coyote:0, jumpBuf:0, landT:0, prevY:GROUND_Y, accelerating:false, boostT:0, lockT:0
@@ -2119,12 +2119,24 @@ function drawParallax(layer, factor, baseY){
   }
 }
 
+function drawTree(x, k){
+  ctx.save(); ctx.translate(x, GROUND_Y); ctx.scale(k, k);
+  ctx.fillStyle='#6b4a32'; ctx.fillRect(-4, -46, 8, 46);
+  ctx.fillStyle=seasonPal.leaf;
+  for(const [cx, cy, r] of [[0,-62,26], [-18,-50,18], [18,-50,18]]){
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI*2); ctx.fill();
+  }
+  ctx.restore();
+}
+
 function drawStreetProps(lamps){
   for(const g of grounds){
     // [OPT] Обчислюємо видимий діапазон і не ітеруємо зайве
     const visStart = Math.max(g.x + 80, camX - 100);
     const visEnd   = Math.min(g.x + g.w - 40, camX + W + 100);
     if(visStart >= visEnd) continue;
+    const tx = g.x + 830;
+    if(!lamps && tx < g.x + g.w - 40 && tx > camX - 100 && tx < camX + W + 100) drawTree(tx, 1.35);
     const firstIdx = Math.ceil((visStart - (g.x + 80)) / 300);
     for(let idx = firstIdx, x = g.x + 80 + firstIdx*300; x < visEnd; idx++, x += 300){
       if((idx % 2 === 0) !== !!lamps) continue;
@@ -2134,12 +2146,7 @@ function drawStreetProps(lamps){
         snowCap(x-3, GROUND_Y-113, 34, 4);
         ctx.fillStyle='#ffe9a0'; ctx.beginPath(); ctx.ellipse(x+28, GROUND_Y-100, 9, 6, 0,0,7); ctx.fill();
       } else {
-        ctx.fillStyle='#6b4a32'; ctx.fillRect(x-4, GROUND_Y-46, 8, 46);
-        ctx.fillStyle=seasonPal.leaf;
-        // Кожне коло малюємо окремим шляхом, щоб у кроні не вирізався «клин»
-        ctx.beginPath(); ctx.arc(x, GROUND_Y-62, 26, 0, Math.PI*2); ctx.fill();
-        ctx.beginPath(); ctx.arc(x-18, GROUND_Y-50, 18, 0, Math.PI*2); ctx.fill();
-        ctx.beginPath(); ctx.arc(x+18, GROUND_Y-50, 18, 0, Math.PI*2); ctx.fill();
+        drawTree(x, [1, 1.35, 1.8, 2.3][((idx >> 1) + (Math.abs(g.x) / 50 | 0)) % 4]);
       }
     }
   }
@@ -2415,7 +2422,7 @@ function drawRider(){
     bob = Math.abs(Math.sin(P.animT * 14)) * 1.5;
     if(spd > 210) tilt = 0.03;
   } else {
-    bob = (Math.sin(shiftT * 16) + 1) * 0.4;
+    bob = (Math.sin((P.revT || shiftT) * (P.revving ? 40 : 16)) + 1) * (P.revving ? 1.1 : 0.4);
   }
   ctx.save();
   if(P.lockT > 0) ctx.globalAlpha = Math.floor(shiftT * 8) % 2 ? 0.45 : 0.85;
@@ -2696,6 +2703,7 @@ function startGameCountdown(){
   const screen = document.getElementById('countdownScreen');
   const number = document.getElementById('countdownNumber');
   const caption = document.getElementById('countdownCaption');
+  stagePlayer();
   let seconds = 3;
   number.textContent = seconds;
   caption.textContent = 'GET READY!';
@@ -2711,7 +2719,7 @@ function startGameCountdown(){
     clearInterval(countdownInterval);
     countdownInterval = null;
     screen.style.display = 'none';
-    resetGame();
+    launchFromCountdown();
     if(document.hidden || !document.hasFocus()) autoPause();
   }, 1000);
 }
@@ -2787,11 +2795,13 @@ function frame(t){
     let nSteps = 0;
     while(running && acc >= STEP && nSteps < 5){ update(STEP); acc -= STEP; nSteps++; }
     if(!running || acc >= STEP) acc = 0;
+  } else if(countdownInterval !== null){
+    countdownStep(ft);
   } else {
     muteScooterSound();
   }
   updateRainSound();
-  const idle = !running || paused;
+  const idle = (!running && countdownInterval === null) || paused;
   if(idle ? t - lastRenderT >= 100 : (fpsCapMs === 0 || t >= nextRenderT - 2)){
     if(!idle && fpsCapMs !== 0) nextRenderT = Math.max(nextRenderT + fpsCapMs, t);
     lastRenderT = t; render(); renderCount++;
@@ -3339,7 +3349,7 @@ document.addEventListener('fullscreenchange', () => {
 
   async function warmup(){
     const sounds = [pickupMp3, startMp3, startMp3Alt, noOrdersMp3, fallMp3, rainMp3A, rainMp3B];
-    const bg = season === 'winter' ? 'assets/img/background_winter.jpeg' : 'assets/img/background.webp';
+    const bg = season === 'winter' ? 'assets/img/background_winter.jpeg' : 'assets/img/background.jpeg';
     const loads = [
       ['images', atlas], ['images', () => image('assets/img/logo.png')], ['images', () => image(bg)],
       ['fonts', () => document.fonts ? document.fonts.ready : Promise.resolve()],
@@ -3394,3 +3404,33 @@ share({
   get startGameCountdown(){ return startGameCountdown; }, set startGameCountdown(v){ startGameCountdown = v; },
 });
 
+/* [COUNTDOWN-INPUT] */
+function stagePlayer(){              // put the rider on the start line
+  rebuildLevelHeights();
+  Object.assign(P, { x:150, y:GROUND_Y, prevY:GROUND_Y, vx:0, vy:0, facing:1, onGround:true,
+    standOn:null, animT:0, coyote:0, jumpBuf:0, landT:0, boostT:0, lockT:0, revT:0, revving:false });
+  camX = 0; exhaustTimer = 0; particles = []; popups = []; orders = [];
+  recalcTargetedCustomers(); recalcCustomerOrdersMap();
+}
+function countdownStep(dt){          // never changes P.x / P.y
+  const dir = (right() ? 1 : 0) - (left() ? 1 : 0);
+  if(dir) P.facing = dir;
+  P.revving = dir !== 0;
+  P.revT += dt;
+  P.animT += dt * (dir ? 2.6 : 1);
+  if(P.jumpBuf === JUMP_BUFFER) P.landT = 0.24;      // fresh press: crouch
+  if(P.jumpBuf > 0) P.jumpBuf -= dt;                 // a late press still jumps at GO
+  if(P.landT > 0) P.landT -= dt;
+  exhaustTimer -= dt;
+  if(exhaustTimer <= 0){
+    exhaustTimer = dir ? 0.06 : 0.35;
+    spawnParticle(P.x - 45 * P.facing, P.y - 14, 'rgba(90,90,95,0.45)', dir ? 60 : 30, true);
+  }
+  updateParticles(dt);
+  updateScooterSound(dir ? 0.6 : 0, true);
+}
+function launchFromCountdown(){
+  const facing = P.facing, jumpBuf = P.jumpBuf;
+  resetGame(true);                   // keeps fingers that are already down
+  P.facing = facing; P.jumpBuf = Math.max(0, jumpBuf); P.revT = 0; P.revving = false;
+}

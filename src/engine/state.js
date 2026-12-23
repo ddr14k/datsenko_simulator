@@ -118,9 +118,9 @@ function finishShift(winner){
   updateHUD();
 }
 
-function resetGame(){
+function resetGame(keepInput){
   rebuildLevelHeights();
-  clearTouchButtons();
+  if(!keepInput) clearTouchButtons();
   Object.assign(P, {
     x:150, y:GROUND_Y, vx:0, vy:0, facing:1, onGround:true, standOn:null,
     animT:0, coyote:0, jumpBuf:0, landT:0, prevY:GROUND_Y, accelerating:false, boostT:0, lockT:0
