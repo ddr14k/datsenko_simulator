@@ -30,7 +30,8 @@ css.textContent = `
 #mpBox input{padding:10px;border-radius:10px;border:2px solid #FFC107;background:#161a2b;color:#fff;font-size:16px;text-align:center;user-select:text;-webkit-user-select:text}
 #mpBox button{padding:9px 16px;font-size:15px}
 #mpList div{padding:2px;font-weight:700}
-#mpStatus,#mpNet{font-size:12px;opacity:.85}
+#mpStatus{font-size:13px;color:#ffd54f}
+#mpNet{font:11px/1.5 ui-monospace,monospace;text-align:left;white-space:pre-wrap;background:#0d1020;border-radius:8px;padding:6px 8px;display:none}
 #mpHud{position:absolute;right:12px;top:calc(env(safe-area-inset-top,0px) + 72px);display:none;text-align:right;font:800 12px/1.5 sans-serif;text-shadow:0 0 3px #000,1px 1px 0 #000}
 body.mp-on #rivalBar,body.mp-on #startBtn,body.mp-on #restartBtn,body.mp-on #playAgainBtn{display:none!important}
 body.mp-on #mpHud{display:block}
@@ -80,7 +81,8 @@ const hide = () => { screenEl.style.display = 'none'; };
 function refresh(){
   setup.style.display = code ? 'none' : 'flex';
   lobby.style.display = code ? 'flex' : 'none';
-  if(!code){ net.textContent = ''; status.textContent = note; return; }
+  net.style.display = code ? 'block' : 'none';
+  if(!code){ status.textContent = note; return; }
   title.textContent = 'Room code: ' + code;
   const rows = [myName() + ' (you)' + (isHost ? ' - host' : '')];
   for(const q of peers.values()) rows.push(q.n + (q.h ? ' - host' : '') + (live(q) ? '' : ' - reconnecting...'));
@@ -90,46 +92,182 @@ function refresh(){
   startRace.disabled = !others.length || !gameReady();
   status.textContent = note || (!others.length ? 'Searching for players (can take up to 30 s)...'
     : isHost ? '' : others.some(q => q.h) ? 'Waiting for the host to start...' : 'Waiting for the host...');
-  net.textContent = 'Signaling: ' + (links.map(l => l.name).join(', ') || 'connecting') +
-    ' | TURN: ' + ((window.MP_TURN || []).length ? 'on' : 'off');
+  renderDiag();
 }
 
 function updateHud(){
   const rows = [[myName(), delivered, '#7CFC90']];
   let i = 0;
   for(const q of peers.values()) rows.push([q.n + (live(q) ? '' : ' (lost)'), q.d, COLORS[i++ % COLORS.length]]);
+  const up = [...peers.values()].filter(live).length;
+  rows.push([!navigator.onLine ? 'OFFLINE' : up ? 'connected: ' + up : 'reconnecting...', null, up ? '#fff' : '#ff8a80']);
   hud.replaceChildren(...rows.map(([n, d, color]) => {
-    const row = el('div', {textContent: n + '  ' + d + '/10'});
+    const row = el('div', {textContent: d === null ? n : n + '  ' + d + '/10'});
     row.style.color = color;
     return row;
   }));
 }
 
+/* ---------- diagnostics ---------- */
+const events = [], signal = {}, peerStats = new Map();
+let ice = 'not checked', turnList = [], turnAt = 0;
+
+function log(text){
+  if(events.length && events[events.length - 1].text === text) return;
+  events.push({text, at:new Date().toLocaleTimeString()});
+  if(events.length > 5) events.shift();
+  console.warn('mp', text);
+}
+
+const ERRORS = {
+  'peer-connect-failed': 'ICE failed, no network path to a peer',
+  'handshake-failed': 'peer handshake failed',
+  'decrypt-failed': 'room code mismatch with a peer',
+  'relay-failed': 'all signaling relays failed',
+  'peer-error': 'peer connection error',
+  'room-full': 'room is full'
+};
+
+function renderDiag(){
+  const lines = ['Internet: ' + (navigator.onLine ? 'online' : 'OFFLINE')];
+  for(const name of STRATEGIES){
+    const s = signal[name] || {state:'loading'};
+    let text = s.state;
+    if(s.sockets){
+      const all = Object.values(s.sockets() || {});
+      text = all.filter(w => w.readyState === 1).length + '/' + all.length + ' relays open';
+    }
+    lines.push('Signaling ' + name + ': ' + text);
+  }
+  lines.push('ICE: ' + ice);
+  for(const [u, q] of peers){
+    const info = peerStats.get(u);
+    lines.push('Peer ' + q.n + ': ' + (live(q) ? 'connected' : 'lost') + (info ? ', ' + info : ''));
+  }
+  for(const e of events) lines.push(e.at + ' ' + e.text);
+  net.textContent = lines.join('\n');
+}
+
+// gathers candidates once to show whether STUN and TURN answer from this network
+async function probe(iceServers, my){
+  const found = new Set(), errors = new Set();
+  const hasTurn = turnList.length > 0;
+  try {
+    const pc = new RTCPeerConnection({iceServers});
+    pc.createDataChannel('probe');
+    const done = new Promise(resolve => {
+      pc.onicecandidate = e => {
+        if(!e.candidate) return resolve();
+        const type = / typ (\w+)/.exec(e.candidate.candidate);
+        if(type) found.add(type[1]);
+      };
+      pc.onicecandidateerror = e => errors.add(e.errorCode);
+      setTimeout(resolve, 8000);
+    });
+    ice = 'checking...';
+    await pc.setLocalDescription(await pc.createOffer());
+    await done;
+    pc.close();
+    if(my !== gen) return;
+    ice = 'STUN ' + (found.has('srflx') ? 'ok' : 'no answer') +
+      ', TURN ' + (!hasTurn ? 'not configured' : found.has('relay') ? 'ok' : 'FAILED') +
+      (errors.size && hasTurn && !found.has('relay') ? ' (error ' + [...errors].join(', ') + ')' : '');
+  } catch(err) {
+    ice = 'error: ' + err.message;
+  }
+}
+
+async function pollPeers(){
+  for(const l of links){
+    let connected = {};
+    try { connected = l.room.getPeers(); } catch(e) { continue; }
+    for(const [peerId, info] of Object.entries(connected)){
+      const u = l.ids.get(peerId), pc = info.connection;
+      if(!u || !pc) continue;
+      try {
+        const stats = await pc.getStats();
+        let pair = null;
+        stats.forEach(r => { if(r.type === 'transport' && r.selectedCandidatePairId) pair = stats.get(r.selectedCandidatePairId); });
+        if(!pair) stats.forEach(r => { if(r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') pair = r; });
+        const relayed = pair && [pair.localCandidateId, pair.remoteCandidateId].some(id => stats.get(id)?.candidateType === 'relay');
+        const rtt = pair && pair.currentRoundTripTime;
+        peerStats.set(u, 'ICE ' + pc.iceConnectionState + (pair ? (relayed ? ', relayed' : ', direct') : '') +
+          (rtt ? ', ' + Math.round(rtt * 1000) + ' ms' : ''));
+      } catch(e) {}
+    }
+  }
+}
+
 /* ---------- transport ---------- */
-function connect(){
+async function loadTurn(){
+  const fixed = window.MP_TURN || [];
+  if(!window.MP_TURN_API) return fixed;
+  if(turnList.length && Date.now() - turnAt < 600000) return turnList;
+  try {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 6000);
+    const res = await fetch(window.MP_TURN_API, {signal:abort.signal});
+    clearTimeout(timer);
+    if(!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    const servers = (Array.isArray(data) ? data : [].concat(data.iceServers || []))
+      .filter(s => [].concat(s.urls || []).some(u => /^turns?:/i.test(u)));
+    if(!servers.length) throw new Error('no TURN servers in the response');
+    turnAt = Date.now();
+    return fixed.concat(servers);
+  } catch(err) {
+    log('TURN API failed: ' + err.message);
+    return fixed;
+  }
+}
+
+// second CDN is used when the first one is blocked or down
+async function loadStrategy(name){
+  const pkg = '@trystero-p2p/' + name + '@' + VER;
+  const retry = gen > 1 ? '?retry=' + gen : '';
+  try { return await import('https://esm.run/' + pkg + retry); }
+  catch(e) { return await import('https://cdn.jsdelivr.net/npm/' + pkg + '/+esm' + retry); }
+}
+
+async function connect(){
   const my = ++gen;
-  const config = {
-    appId: APP_ID,
-    password: 'gr-' + code,
-    rtcConfig: {iceServers: STUN.map(urls => ({urls}))},
-    turnConfig: window.MP_TURN || []
-  };
+  for(const name of STRATEGIES) signal[name] = {state:'loading'};
+  turnList = await loadTurn();
+  if(my !== gen) return;
+  const iceServers = STUN.map(urls => ({urls})).concat(turnList);
+  const config = {appId: APP_ID, password: 'gr-' + code, rtcConfig: {iceServers}};
+  probe(iceServers, my);
   let failed = 0;
   for(const name of STRATEGIES){
-    import('https://esm.run/@trystero-p2p/' + name + '@' + VER).then(({joinRoom}) => {
+    loadStrategy(name).then(mod => {
       if(my !== gen) return;
-      const room = joinRoom(config, code);
+      const room = mod.joinRoom(config, code);
       const state = room.makeAction('s');
-      state.onMessage(m => { if(my === gen) receive(m); });
-      room.onPeerJoin(({peerId}) => { lastSent = ''; if(gameReady()) state.send(packet(), {target:peerId}).catch(() => {}); });
-      room.onError(err => {
-        console.warn('mp', name, err);
-        if(err.code === 'handshake-failed') note = 'A direct connection failed. A TURN server may be required.';
+      const link = {name, room, state, ids:new Map()};
+      state.onMessage((m, ctx) => {
+        if(my !== gen || !m) return;
+        link.ids.set(ctx.peerId, m.u);
+        receive(m);
       });
-      links.push({name, room, state});
+      room.onPeerJoin(({peerId}) => {
+        log('peer link up via ' + name);
+        lastSent = '';
+        if(gameReady()) state.send(packet(), {target:peerId}).catch(() => {});
+      });
+      room.onPeerLeave(({peerId}) => { link.ids.delete(peerId); log('peer link lost via ' + name); });
+      room.onError(err => {
+        const text = (ERRORS[err.code] || err.code || 'error') + ' (' + name + ')';
+        log(text);
+        if(err.code === 'peer-connect-failed')
+          note = turnList.length ? 'Direct connection failed. Check the TURN settings.' : 'Direct connection failed. TURN is required on this network.';
+      });
+      signal[name] = {state:'joined', sockets:mod.getRelaySockets};
+      links.push(link);
     }).catch(err => {
-      console.warn('mp', name, err);
-      if(my === gen && ++failed === STRATEGIES.length) note = 'Signaling is unreachable. Check the internet connection.';
+      if(my !== gen) return;
+      signal[name] = {state:'failed'};
+      log(name + ' failed: ' + err.message);
+      if(++failed === STRATEGIES.length) note = 'Signaling is unreachable. Check the internet connection.';
     });
   }
 }
@@ -138,14 +276,16 @@ async function disconnect(){
   gen++;
   const old = links;
   links = [];
+  peerStats.clear();
   await Promise.allSettled(old.map(l => l.room.leave()));
 }
 
 async function rejoin(){
   if(!code || busy) return;
   busy = true;
+  log('reconnecting');
   await disconnect();
-  if(code) connect();
+  if(code) await connect();
   busy = false;
 }
 
@@ -269,7 +409,7 @@ function enter(roomCode, host, restored){
   if(code || busy) return;
   if(!window.isSecureContext){ note = 'Open the game via https or http://localhost.'; refresh(); return; }
   code = roomCode; isHost = host; hostState = restored || null;
-  race = 0; finishT = 0; note = ''; lostSince = 0; hadLive = false; backoff = 1;
+  race = 0; finishT = 0; note = ''; lostSince = 0; hadLive = false; backoff = 1; events.length = 0;
   store('localStorage', 'gr_mpname', myName());
   document.body.classList.add('mp-on');
   MP.active = true;
@@ -283,6 +423,7 @@ function leave(){
   code = ''; isHost = false; hostState = null; race = 0; note = '';
   save();
   peers.clear();
+  peerStats.clear();
   MP.active = false;
   document.body.classList.remove('mp-on');
   busy = true;
@@ -303,7 +444,7 @@ setInterval(() => {
   broadcast();
   if([...peers.values()].some(live)){
     hadLive = true; lostSince = 0; backoff = 1;
-    if(note.startsWith('Signaling')) note = '';
+    note = '';
   } else {
     lostSince = lostSince || now;
     if(now - lostSince > (hadLive ? 8000 : 30000) * backoff){
@@ -311,9 +452,12 @@ setInterval(() => {
       rejoin();
     }
   }
-  if(++ticks % 5 === 0){ updateHud(); if(screenEl.style.display === 'flex') refresh(); }
+  if(++ticks % 10 === 0) pollPeers();
+  if(ticks % 5 === 0){ updateHud(); if(screenEl.style.display === 'flex') refresh(); }
 }, SEND_MS);
-addEventListener('online', rejoin);
+addEventListener('online', () => { log('network is back'); rejoin(); });
+addEventListener('offline', () => log('network lost'));
+document.addEventListener('visibilitychange', () => { if(!document.hidden && ![...peers.values()].some(live)) rejoin(); });
 addEventListener('pagehide', () => { for(const l of links) l.room.leave(); });
 addEventListener('pageshow', e => { if(e.persisted) rejoin(); });
 
