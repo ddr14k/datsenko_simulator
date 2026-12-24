@@ -505,6 +505,7 @@ function stompBounce(){
 }
 
 function updateEnemy(dt){
+  if(globalThis.MP && globalThis.MP.active) return; // [MP]
   if(!enemy.active){
     if(shiftT >= enemy.nextSpawnAt) spawnEnemy();
     return;

@@ -96,6 +96,7 @@ function recalcCustomerOrdersMap(){
 }
 
 function finishShift(winner){
+  if(running && globalThis.MP) globalThis.MP.onFinish(winner); // [MP]
   if(!running) return; // [ENEMYRACE] гонку можна завершити лише раз; winner: undefined = гравець, 'enemy' = ворог
   running = false;
   paused = false;

@@ -47,6 +47,7 @@ function render(){
   drawWorld();
   drawGroundShadows();
   drawParticles();
+  if(globalThis.MP) globalThis.MP.draw(ctx, drawFrame); // [MP]
   drawRider();
   drawPlayerSlots();
   drawEnemy();

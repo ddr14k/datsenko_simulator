@@ -502,7 +502,7 @@ addEventListener('keydown', e => {
   if(!keys[k] && isJumpKey && P && P.jumpBuf !== undefined) P.jumpBuf = JUMP_BUFFER;
   keys[k] = true;
   if(e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-  if(k==='r' && (running || countdownInterval !== null ||
+  if(k==='r' && !(globalThis.MP && globalThis.MP.active) /* [MP] */ && (running || countdownInterval !== null ||
      document.getElementById('endScreen').style.display === 'flex')) startGameCountdown();
   if(k==='p' && running) togglePause();
 });
@@ -913,6 +913,7 @@ function recalcCustomerOrdersMap(){
 }
 
 function finishShift(winner){
+  if(running && globalThis.MP) globalThis.MP.onFinish(winner); // [MP]
   if(!running) return; // [ENEMYRACE] гонку можна завершити лише раз; winner: undefined = гравець, 'enemy' = ворог
   running = false;
   paused = false;
@@ -1586,6 +1587,7 @@ function stompBounce(){
 }
 
 function updateEnemy(dt){
+  if(globalThis.MP && globalThis.MP.active) return; // [MP]
   if(!enemy.active){
     if(shiftT >= enemy.nextSpawnAt) spawnEnemy();
     return;
@@ -1929,6 +1931,7 @@ function render(){
   drawWorld();
   drawGroundShadows();
   drawParticles();
+  if(globalThis.MP) globalThis.MP.draw(ctx, drawFrame); // [MP]
   drawRider();
   drawPlayerSlots();
   drawEnemy();

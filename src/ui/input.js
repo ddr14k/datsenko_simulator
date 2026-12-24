@@ -20,7 +20,7 @@ addEventListener('keydown', e => {
   if(!keys[k] && isJumpKey && P && P.jumpBuf !== undefined) P.jumpBuf = JUMP_BUFFER;
   keys[k] = true;
   if(e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-  if(k==='r' && (running || countdownInterval !== null ||
+  if(k==='r' && !(globalThis.MP && globalThis.MP.active) /* [MP] */ && (running || countdownInterval !== null ||
      document.getElementById('endScreen').style.display === 'flex')) startGameCountdown();
   if(k==='p' && running) togglePause();
 });
