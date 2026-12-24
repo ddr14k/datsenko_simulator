@@ -7,6 +7,9 @@ const APP_ID = 'globo-rush-p2p-race-v2';
 const STUN = ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'];
 const COLORS = ['#4fc3f7', '#ba68c8', '#ffb74d', '#81c784'];
 const SEND_MS = 100, HEARTBEAT_MS = 1000, STALE_MS = 5000, DROP_MS = 30000;
+const MQTT_LIB = ['https://cdn.jsdelivr.net/npm/mqtt@5.16.1/dist/mqtt.min.js', 'https://unpkg.com/mqtt@5.16.1/dist/mqtt.min.js'];
+// public test brokers, used only to carry encrypted game state when WebRTC cannot connect
+const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081'];
 const $ = id => document.getElementById(id);
 const store = (s, k, v) => {
   try {
@@ -16,6 +19,25 @@ const store = (s, k, v) => {
 };
 const uid = store('sessionStorage', 'gr_uid') || Math.random().toString(36).slice(2, 10);
 store('sessionStorage', 'gr_uid', uid);
+const query = new URLSearchParams(location.search);
+// URL settings survive reloads of the same tab
+const setting = name => {
+  const value = query.get(name);
+  if(value !== null) store('sessionStorage', 'gr_q_' + name, value);
+  return value !== null ? value : store('sessionStorage', 'gr_q_' + name) || '';
+};
+const csv = text => text.split(',').map(x => x.trim()).filter(Boolean);
+const okRelay = url => /^wss:\/\/|^ws:\/\/(localhost|127\.0\.0\.1)[:/]/.test(url);
+function relayUrls(){
+  const mine = setting('relay');
+  if(mine === 'off') return [];
+  const list = mine ? csv(mine) : (window.MP_RELAY || []).length ? window.MP_RELAY : BROKERS;
+  return list.filter(okRelay);
+}
+function queryTurn(){
+  const urls = csv(setting('turn')).filter(u => /^turns?:/i.test(u));
+  return urls.length ? [{urls, username:setting('turnuser'), credential:setting('turnpass')}] : [];
+}
 const boot = Date.now();
 const peers = new Map();
 let links = [], code = '', isHost = false, gen = 0, seq = 0, lastSent = '', lastAt = 0;
@@ -61,6 +83,7 @@ const title = el('h3', {}, lobby);
 title.style.cssText = 'user-select:text;-webkit-user-select:text';
 const list = el('div', {id:'mpList'}, lobby);
 const startRace = el('button', {textContent:'Start race'}, lobby);
+const linkBtn = el('button', {textContent:'Copy invite link', className:'ghost'}, lobby);
 const retryBtn = el('button', {textContent:'Reconnect', className:'ghost'}, lobby);
 const leaveBtn = el('button', {textContent:'Leave room', className:'ghost'}, lobby);
 const status = el('div', {id:'mpStatus'}, box);
@@ -72,7 +95,9 @@ nameIn.value = store('localStorage', 'gr_mpname') || '';
 screenEl.addEventListener('keydown', e => e.stopPropagation()); // typing must not drive the game
 
 const myName = () => nameIn.value.trim().slice(0, 16) || 'Rider';
-const live = q => Date.now() - q.last < STALE_MS;
+const fresh = at => Date.now() - at < STALE_MS;
+const live = q => fresh(q.last);
+const route = q => fresh(q.p2pAt) ? 'P2P' : fresh(q.relayAt) ? 'WS relay' : 'reconnecting';
 const gameReady = () => typeof P !== 'undefined' && !!$('startBtn').onclick && !$('startBtn').disabled;
 const save = () => store('sessionStorage', 'gr_room', code ? {code, isHost, hostState} : null);
 const show = () => { screenEl.style.display = 'flex'; refresh(); };
@@ -85,7 +110,7 @@ function refresh(){
   if(!code){ status.textContent = note; return; }
   title.textContent = 'Room code: ' + code;
   const rows = [myName() + ' (you)' + (isHost ? ' - host' : '')];
-  for(const q of peers.values()) rows.push(q.n + (q.h ? ' - host' : '') + (live(q) ? '' : ' - reconnecting...'));
+  for(const q of peers.values()) rows.push(q.n + (q.h ? ' - host' : '') + ' - ' + route(q));
   list.replaceChildren(...rows.map(t => el('div', {textContent:t})));
   const others = [...peers.values()].filter(live);
   startRace.style.display = isHost ? '' : 'none';
@@ -98,7 +123,7 @@ function refresh(){
 function updateHud(){
   const rows = [[myName(), delivered, '#7CFC90']];
   let i = 0;
-  for(const q of peers.values()) rows.push([q.n + (live(q) ? '' : ' (lost)'), q.d, COLORS[i++ % COLORS.length]]);
+  for(const q of peers.values()) rows.push([q.n + ' [' + route(q) + ']', q.d, COLORS[i++ % COLORS.length]]);
   const up = [...peers.values()].filter(live).length;
   rows.push([!navigator.onLine ? 'OFFLINE' : up ? 'connected: ' + up : 'reconnecting...', null, up ? '#fff' : '#ff8a80']);
   hud.replaceChildren(...rows.map(([n, d, color]) => {
@@ -110,7 +135,7 @@ function updateHud(){
 
 /* ---------- diagnostics ---------- */
 const events = [], signal = {}, peerStats = new Map();
-let ice = 'not checked', turnList = [], turnAt = 0;
+let ice = 'not checked', turnList = [], turnCache = [], turnAt = 0;
 
 function log(text){
   if(events.length && events[events.length - 1].text === text) return;
@@ -141,9 +166,11 @@ function renderDiag(){
   }
   lines.push('ICE: ' + ice);
   for(const [u, q] of peers){
-    const info = peerStats.get(u);
-    lines.push('Peer ' + q.n + ': ' + (live(q) ? 'connected' : 'lost') + (info ? ', ' + info : ''));
+    const info = fresh(q.p2pAt) && peerStats.get(u);
+    lines.push('Peer ' + q.n + ': ' + route(q) + (info ? ', ' + info : ''));
   }
+  if(!relayUrls().length) lines.push('WS relay: off');
+  for(const r of relays) lines.push('WS relay ' + r.host + ': ' + r.state);
   for(const e of events) lines.push(e.at + ' ' + e.text);
   net.textContent = lines.join('\n');
 }
@@ -200,25 +227,92 @@ async function pollPeers(){
 
 /* ---------- transport ---------- */
 async function loadTurn(){
-  const fixed = window.MP_TURN || [];
-  if(!window.MP_TURN_API) return fixed;
-  if(turnList.length && Date.now() - turnAt < 600000) return turnList;
+  const fixed = (window.MP_TURN || []).concat(queryTurn());
+  const api = setting('turnapi') || window.MP_TURN_API;
+  if(!api || !api.startsWith('https://')) return fixed;
+  if(turnCache.length && Date.now() - turnAt < 600000) return fixed.concat(turnCache);
   try {
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), 6000);
-    const res = await fetch(window.MP_TURN_API, {signal:abort.signal});
+    const res = await fetch(api, {signal:abort.signal});
     clearTimeout(timer);
     if(!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     const servers = (Array.isArray(data) ? data : [].concat(data.iceServers || []))
       .filter(s => [].concat(s.urls || []).some(u => /^turns?:/i.test(u)));
     if(!servers.length) throw new Error('no TURN servers in the response');
-    turnAt = Date.now();
+    turnCache = servers; turnAt = Date.now();
     return fixed.concat(servers);
   } catch(err) {
     log('TURN API failed: ' + err.message);
     return fixed;
   }
+}
+
+/* ---------- WebSocket relay fallback (MQTT over WSS, AES-GCM encrypted) ---------- */
+let relays = [], relayKey = null, relayTopic = '', relayGen = 0, relaySig = '', relayLast = 0, mqttLoading = null;
+
+function addScript(src){
+  return new Promise((ok, no) => {
+    const tag = el('script', {src, onload:ok, onerror:() => { tag.remove(); no(new Error('cannot load ' + src)); }}, document.head);
+  });
+}
+
+function loadMqtt(){
+  if(window.mqtt) return Promise.resolve();
+  mqttLoading = mqttLoading || addScript(MQTT_LIB[0]).catch(() => addScript(MQTT_LIB[1]))
+    .catch(err => { mqttLoading = null; throw err; });
+  return mqttLoading;
+}
+
+async function startRelay(){
+  stopRelay();
+  const my = relayGen, urls = relayUrls();
+  if(!urls.length) return;
+  try {
+    const bytes = text => new TextEncoder().encode(text);
+    await loadMqtt();
+    const base = await crypto.subtle.importKey('raw', bytes(code), 'PBKDF2', false, ['deriveKey']);
+    const key = await crypto.subtle.deriveKey({name:'PBKDF2', salt:bytes(APP_ID), iterations:100000, hash:'SHA-256'},
+      base, {name:'AES-GCM', length:256}, false, ['encrypt', 'decrypt']);
+    const hash = await crypto.subtle.digest('SHA-256', bytes(APP_ID + ':' + code));
+    if(my !== relayGen) return;
+    relayKey = key;
+    relayTopic = 'globorush/' + [...new Uint8Array(hash)].slice(0, 16).map(v => v.toString(16).padStart(2, '0')).join('');
+    for(const url of urls){
+      const client = window.mqtt.connect(url, {clientId:'gr_' + Math.random().toString(36).slice(2, 12),
+        clean:true, reconnectPeriod:3000, connectTimeout:8000});
+      const relay = {client, host:url.split('/')[2], state:'connecting'};
+      client.on('connect', () => { relay.state = 'open'; client.subscribe(relayTopic); relaySig = ''; });
+      client.on('close', () => { relay.state = 'closed, retrying'; });
+      client.on('error', err => log('relay ' + relay.host + ': ' + err.message));
+      client.on('message', async (topic, payload) => {
+        try {
+          const raw = Uint8Array.from(atob(payload.toString()), c => c.charCodeAt(0));
+          const plain = await crypto.subtle.decrypt({name:'AES-GCM', iv:raw.slice(0, 12)}, key, raw.slice(12));
+          if(my === relayGen) receive(JSON.parse(new TextDecoder().decode(plain)), 'relay');
+        } catch(e) {} // foreign or damaged message
+      });
+      relays.push(relay);
+    }
+  } catch(err) {
+    log('WS relay failed: ' + err.message);
+  }
+}
+
+function stopRelay(){
+  relayGen++;
+  for(const r of relays) r.client.end(true);
+  relays = [];
+}
+
+async function relaySend(p){
+  const open = relays.filter(r => r.state === 'open');
+  if(!open.length) return;
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM', iv}, relayKey, new TextEncoder().encode(JSON.stringify(p))));
+  const text = btoa(String.fromCharCode(...iv, ...data));
+  for(const r of open) r.client.publish(relayTopic, text);
 }
 
 // second CDN is used when the first one is blocked or down
@@ -247,7 +341,7 @@ async function connect(){
       state.onMessage((m, ctx) => {
         if(my !== gen || !m) return;
         link.ids.set(ctx.peerId, m.u);
-        receive(m);
+        receive(m, 'p2p');
       });
       room.onPeerJoin(({peerId}) => {
         log('peer link up via ' + name);
@@ -259,7 +353,7 @@ async function connect(){
         const text = (ERRORS[err.code] || err.code || 'error') + ' (' + name + ')';
         log(text);
         if(err.code === 'peer-connect-failed')
-          note = turnList.length ? 'Direct connection failed. Check the TURN settings.' : 'Direct connection failed. TURN is required on this network.';
+          note = relayUrls().length ? 'Direct connection failed. Using the WebSocket relay.' : 'Direct connection failed. Add a TURN server.';
       });
       signal[name] = {state:'joined', sockets:mod.getRelaySockets};
       links.push(link);
@@ -285,6 +379,7 @@ async function rejoin(){
   busy = true;
   log('reconnecting');
   await disconnect();
+  if(code && !relays.length) startRelay();
   if(code) await connect();
   busy = false;
 }
@@ -295,27 +390,36 @@ function packet(){
            on:$('startScreen').style.display === 'none', g:isHost ? hostState : null };
 }
 
-// send on change (max 10 Hz), otherwise a heartbeat
+// P2P: on change (max 10 Hz) or heartbeat. Relay: 1 Hz presence, full rate only when someone lacks P2P.
 function broadcast(){
-  const p = packet();
+  const p = packet(), now = Date.now();
+  p.nr = [...peers.values()].some(q => !fresh(q.p2pAt));
   const sig = JSON.stringify({...p, q:0});
-  if(sig === lastSent && Date.now() - lastAt < HEARTBEAT_MS) return;
-  lastSent = sig; lastAt = Date.now();
-  for(const l of links) l.state.send(p).catch(err => console.warn('mp send', err));
+  if(sig !== lastSent || now - lastAt >= HEARTBEAT_MS){
+    lastSent = sig; lastAt = now;
+    for(const l of links) l.state.send(p).catch(err => console.warn('mp send', err));
+  }
+  const needed = p.nr || [...peers.values()].some(q => q.nr);
+  if((needed && sig !== relaySig) || now - relayLast >= HEARTBEAT_MS){
+    relaySig = sig; relayLast = now;
+    relaySend(p).catch(err => console.warn('mp relay', err));
+  }
 }
 
-function receive(m){
+function receive(m, via){
   if(!m || typeof m.u !== 'string' || m.u === uid || !Number.isFinite(m.x) || !Number.isFinite(m.y)) return;
   let q = peers.get(m.u);
   if(!q){
     if(peers.size >= 7) return;
-    q = {b:0, q:0, sx:null, sy:0};
+    q = {b:0, q:0, sx:null, sy:0, p2pAt:0, relayAt:0, last:0};
     peers.set(m.u, q);
   }
-  // the same packet arrives once per strategy: keep only the newest
+  q.last = Date.now();
+  q[via === 'relay' ? 'relayAt' : 'p2pAt'] = q.last;
+  // the same packet arrives once per path: keep only the newest
   if(m.b < q.b || (m.b === q.b && m.q <= q.q)) return;
   Object.assign(q, { b:m.b, q:m.q, n:String(m.n).slice(0, 16), h:!!m.h, r:Number(m.r) || 0, t:Number(m.t) || 0,
-                     x:m.x, y:m.y, f:m.f < 0 ? -1 : 1, d:Number(m.d) || 0, on:!!m.on, last:Date.now() });
+                     x:m.x, y:m.y, f:m.f < 0 ? -1 : 1, d:Number(m.d) || 0, on:!!m.on, nr:!!m.nr });
   if(q.h && !isHost) follow(m.g);
 }
 
@@ -414,6 +518,7 @@ function enter(roomCode, host, restored){
   document.body.classList.add('mp-on');
   MP.active = true;
   save();
+  startRelay();
   connect();
   refresh();
 }
@@ -424,6 +529,7 @@ function leave(){
   save();
   peers.clear();
   peerStats.clear();
+  stopRelay();
   MP.active = false;
   document.body.classList.remove('mp-on');
   busy = true;
@@ -464,7 +570,14 @@ addEventListener('pageshow', e => { if(e.persisted) rejoin(); });
 openBtn.onclick = show;
 closeBtn.onclick = hide;
 leaveBtn.onclick = leave;
-retryBtn.onclick = () => { note = ''; rejoin(); };
+retryBtn.onclick = () => { note = ''; startRelay(); rejoin(); };
+linkBtn.onclick = () => {
+  const url = new URL(location.href);
+  for(const k of ['turn', 'turnuser', 'turnpass', 'turnapi']) url.searchParams.delete(k);
+  url.searchParams.set('room', code);
+  if(setting('relay')) url.searchParams.set('relay', setting('relay'));
+  navigator.clipboard.writeText(url.href).then(() => { linkBtn.textContent = 'Copied'; }, () => { note = url.href; refresh(); });
+};
 createBtn.onclick = () => {
   const abc = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
   enter([...crypto.getRandomValues(new Uint8Array(6))].map(v => abc[v % abc.length]).join(''), true);
@@ -488,4 +601,5 @@ backBtn.onclick = () => { $('menuBtn').click(); show(); };
 // rejoin the same room after a page reload
 const old = store('sessionStorage', 'gr_room');
 if(old && old.code) enter(old.code, !!old.isHost, old.hostState);
+else if(query.get('room')){ codeIn.value = query.get('room').toUpperCase().slice(0, 6); show(); }
 })();
