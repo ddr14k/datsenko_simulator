@@ -1,0 +1,207 @@
+'use strict';
+const WORLD_W = 6400;
+
+const PLAT_SPECS = [
+  {x:600,  dy:110, w:170},
+  {x:900,  dy:192, w:150},
+
+  {x:2050, dy:110, w:180}, // було 1900
+  {x:2300, dy:198, w:170},
+
+  {x:3250, dy:116, w:180}, // було 3400
+  {x:3800, dy:208, w:160},
+
+  {x:5200, dy:110, w:180}, // було 5000
+  {x:5400, dy:198, w:170},
+];
+
+const MOVER_SPEC = {x:2600, baseX:2600, dy:82, w:120, range:130, speed:0.9, dx:0, y:378};
+const CUSTOMER_SPECS = [
+  {x:960,  dy:192},
+  {x:2370, dy:198},
+  {x:2880, dy:0},
+  {x:3860, dy:208},
+  {x:5460, dy:198},
+  {x:6150, dy:0},
+];
+
+const grounds = [
+  {x:-200, w:1700},
+  {x:1650, w:1350},
+  {x:3150, w:1450},
+  {x:4750, w:1650},
+];
+const pads = [ {x:1180, w:110, wasInside:false}, {x:4180, w:110, wasInside:false} ];
+
+const shops = [280, 1950, 3550, 5050].map(x => ({x, pending:[]}));
+
+
+const G = 460, W = 960, H = 540;
+for (const c of CUSTOMER_SPECS) {
+  const p = c.dy && PLAT_SPECS.find(p => p.dy === c.dy && c.x >= p.x && c.x <= p.x + p.w);
+  if (p) c.x = p.x + p.w / 2;
+}
+const style = (size, color = '#fff') => ({fontFamily:'Arial', fontSize:size + 'px', fontStyle:'bold', color, stroke:'#222', strokeThickness:3});
+const button = (scene, x, y, label, fn) => scene.add.text(x, y, label, {...style(28), backgroundColor:'#b8860b', padding:{x:24, y:12}})
+  .setOrigin(.5).setScrollFactor(0).setDepth(20).setInteractive({useHandCursor:true}).on('pointerup', fn);
+
+class Menu extends Phaser.Scene {
+  constructor() { super('menu'); }
+  preload() {
+    this.load.on('loaderror', f => report('Asset failed: ' + f.src));
+    this.load.image('bg', 'assets/img/background_winter.jpeg');
+    this.load.image('atlas', 'assets/img/atlas.webp');
+  }
+  create(result) {
+    this.add.image(W / 2, H / 2, 'bg').setDisplaySize(W, H);
+    if (result?.text) this.add.text(W / 2, 250, result.text, {...style(32, '#ffc107'), backgroundColor:'#000c', padding:{x:16, y:10}, align:'center'}).setOrigin(.5);
+    const go = () => this.scene.start('play');
+    button(this, W / 2, 470, result?.text ? 'Play Again' : 'Start Delivery', go);
+    this.input.keyboard.once('keydown-ENTER', go);
+  }
+}
+
+class Play extends Phaser.Scene {
+  constructor() { super('play'); }
+  create() {
+    const atlas = this.textures.get('atlas');
+    if (!atlas.has('ride')) atlas.add('ride', 0, 2, 2, 216, 223);
+    Object.assign(this, {t:0, money:0, done:0, carry:[], orderT:6, jumpBuf:0, coyote:0, boost:0, lock:0, facing:1});
+    this.physics.world.setBounds(10, -2000, WORLD_W - 20, 5000);
+    this.cameras.main.setBounds(0, 0, WORLD_W, H).setBackgroundColor('#9ab4cc');
+    for (let x = 0; x < WORLD_W / 3; x += 170)
+      this.add.rectangle(x, G, 130, 180 + x % 7 * 28, 0x7f97ad).setOrigin(0, 1).setScrollFactor(.35, 1);
+
+    const solids = this.physics.add.staticGroup();
+    const oneWay = o => Object.assign(o.body.checkCollision, {down:false, left:false, right:false});
+    const surface = (x, y, w, h, color) => {
+      const r = this.add.rectangle(x + w / 2, y + h / 2, w, h, color);
+      solids.add(r); oneWay(r);
+    };
+    grounds.forEach(g => surface(g.x, G, g.w, H - G, 0x6b737d));
+    PLAT_SPECS.forEach(p => surface(p.x, G - p.dy, p.w, 20, 0x8a5a3b));
+    const m = MOVER_SPEC;
+    this.mover = this.add.rectangle(m.x + m.w / 2, G - m.dy + 10, m.w, 20, 0x4a6c8c);
+    this.physics.add.existing(this.mover);
+    this.mover.body.setAllowGravity(false).setImmovable(true);
+    oneWay(this.mover);
+
+    this.pads = pads.map(p => ({...p, inside:false}));
+    this.pads.forEach(p => this.add.text(p.x + p.w / 2, G + 10, '>>>>', style(22, '#ffd54f')).setOrigin(.5));
+    this.shops = shops.map(s => {
+      this.add.rectangle(s.x, G - 55, 110, 110, 0x4a6c8c);
+      return {x:s.x, pending:1, label:this.add.text(s.x, G - 130, '', style(16, '#ffc107')).setOrigin(.5)};
+    });
+    this.customers = CUSTOMER_SPECS.map(c => {
+      const y = G - c.dy;
+      this.add.circle(c.x, y - 42, 10, 0xf1c27d);
+      this.add.rectangle(c.x, y - 16, 20, 32, 0xc0504d);
+      return {x:c.x, y, label:this.add.text(c.x, y - 75, 'DROP-OFF', style(14, '#7cfc90')).setOrigin(.5).setVisible(false)};
+    });
+
+    this.player = this.add.zone(150, G - 30, 40, 60);
+    this.physics.add.existing(this.player);
+    this.player.body.setCollideWorldBounds(true).setMaxVelocityY(950);
+    this.physics.add.collider(this.player, solids);
+    this.physics.add.collider(this.player, this.mover);
+    this.sprite = this.add.image(150, G, 'atlas', 'ride').setOrigin(110 / 216, 220 / 223).setScale(.4305);
+    this.cameras.main.startFollow(this.player, false, .12, 1, -80, 0);
+
+    this.hud = this.add.text(12, 12, '', {...style(18), backgroundColor:'#14161ccc', padding:{x:10, y:8}}).setScrollFactor(0).setDepth(10);
+    this.input.addPointer(2);
+    this.touch = [['←', 60], ['→', 160], ['JUMP', W - 80]].map(([s, x]) =>
+      this.add.text(x, H - 50, s, {...style(26), backgroundColor:'#14161caa', fixedWidth:84, fixedHeight:68, align:'center', padding:{y:18}})
+        .setOrigin(.5).setScrollFactor(0).setDepth(10).setVisible(this.sys.game.device.input.touch));
+    this.keys = this.input.keyboard.addKeys('A,D,W,LEFT,RIGHT,UP,SPACE,R');
+
+    this.physics.world.on('worldstep', dt => this.step(dt));
+  }
+  step(dt) {
+    const b = this.player.body, k = this.keys, {JustDown} = Phaser.Input.Keyboard;
+    if (JustDown(k.R)) return this.scene.restart();
+    this.t += dt;
+    const touch = this.touch.map(o => o.visible && this.input.manager.pointers.some(p => p.isDown && o.getBounds().contains(p.x, p.y)));
+    const jump = [JustDown(k.W), JustDown(k.UP), JustDown(k.SPACE), touch[2] && !this.wasTouch].some(Boolean);
+    this.wasTouch = touch[2];
+    if (jump) this.jumpBuf = .2;
+
+    const on = b.blocked.down || b.touching.down;
+    this.coyote = on ? .15 : this.coyote - dt;
+    this.lock -= dt;
+    const dir = this.lock > 0 ? 0 : (k.D.isDown || k.RIGHT.isDown || touch[1] ? 1 : 0) - (k.A.isDown || k.LEFT.isDown || touch[0] ? 1 : 0);
+    let vx = b.velocity.x;
+    if (dir) {
+      this.facing = dir;
+      vx += dir * (on ? 900 : 520) * dt;
+      if (on && Math.sign(vx) !== dir) vx += dir * 1500 * dt;
+    } else if (on) vx = Math.sign(vx) * Math.max(0, Math.abs(vx) - 650 * dt);
+    const cap = 340 * (this.boost > 0 ? 2.3 : 1.6);
+    vx = Phaser.Math.Clamp(vx, -cap, cap);
+    this.boost -= dt;
+    for (const p of this.pads) {
+      const inside = on && this.player.x > p.x && this.player.x < p.x + p.w;
+      if (inside && !p.inside) { this.boost = 1.5; vx = this.facing * 340 * 2.3; }
+      p.inside = inside;
+    }
+    b.setVelocityX(vx);
+    if (this.lock > 0) this.jumpBuf = 0;
+    if (this.jumpBuf > 0 && this.coyote > 0) { b.setVelocityY(-650); this.jumpBuf = this.coyote = 0; }
+    this.jumpBuf -= dt;
+
+    const m = MOVER_SPEC;
+    this.mover.body.setVelocityX((m.baseX + Math.sin(this.t * m.speed) * m.range + m.w / 2 - this.mover.body.center.x) / dt);
+
+    if (b.bottom > H + 200) {
+      const lost = Math.min(this.money, 2.5);
+      this.money -= lost;
+      b.reset(150, G - 30);
+      this.lock = 2; this.boost = this.coyote = 0; this.facing = 1;
+      if (lost) this.popup(150, G - 100, `-${lost.toFixed(2)} zł`, '#ff6b6b');
+    }
+    this.orders();
+    if ((this.orderT -= dt) <= 0) {
+      const open = this.shops.filter(s => s.pending < 2);
+      if (open.length && this.carry.length + this.shops.reduce((n, s) => n + s.pending, 0) < 6) Phaser.Utils.Array.GetRandom(open).pending++;
+      this.orderT = 6;
+    }
+  }
+  orders() {
+    const x = this.player.x, y = this.player.body.bottom;
+    for (const s of this.shops) {
+      if (!s.pending || this.carry.length >= 3 || Math.abs(x - s.x) >= 62 || Math.abs(y - G) >= 42) continue;
+      const free = this.customers.filter(c => Math.abs(c.x - s.x) >= 600 && Math.abs(c.x - s.x) <= 2700 && !this.carry.some(o => o.to === c));
+      if (!free.length) continue;
+      s.pending--;
+      this.carry.push({to:Phaser.Utils.Array.GetRandom(free), at:this.t});
+      this.popup(s.x, G - 150, 'ORDER', '#ffc107');
+    }
+    this.carry = this.carry.filter(o => {
+      if (Math.abs(x - o.to.x) >= 62 || Math.abs(y - o.to.y) >= 48) return true;
+      const pay = 7.5 + 6 * Math.max(0, 1 - (this.t - o.at) / 90);
+      this.money += pay; this.done++;
+      this.popup(o.to.x, o.to.y - 145, `+${pay.toFixed(2)} zł`, '#7cfc90');
+      return false;
+    });
+    if (this.done >= 10) this.scene.start('menu', {text:`SHIFT COMPLETE\n${this.time2()}  ·  ${this.money.toFixed(2)} zł`});
+  }
+  popup(x, y, text, color) {
+    const o = this.add.text(x, y, text, style(18, color)).setOrigin(.5);
+    this.tweens.add({targets:o, y:y - 40, alpha:0, duration:1400, onComplete:() => o.destroy()});
+  }
+  time2() { return `${this.t / 60 | 0}:${String(this.t % 60 | 0).padStart(2, '0')}`; }
+  update() {
+    this.sprite.setPosition(this.player.body.center.x, this.player.body.bottom).setFlipX(this.facing < 0);
+    this.shops.forEach(s => s.label.setText(s.pending ? `PICKUP x${s.pending}` : ''));
+    this.customers.forEach(c => c.label.setVisible(this.carry.some(o => o.to === c)));
+    this.hud.setText(`Earned ${this.money.toFixed(2)} zł\nDelivered ${this.done}/10 | Shift ${this.time2()}\nCarrying ${this.carry.length}/3`);
+  }
+}
+
+window.globoGame ??= new Phaser.Game({
+  type: location.protocol === 'file:' ? Phaser.CANVAS : Phaser.AUTO,
+  parent: 'game', width: W, height: H,
+  scale: {mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH},
+  physics: {default:'arcade', arcade:{gravity:{x:0, y:1500}, fps:60}},
+  loader: {imageLoadType:'HTMLImageElement'}, audio: {disableWebAudio:true},
+  scene: [Menu, Play]
+});
