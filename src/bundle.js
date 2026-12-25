@@ -142,7 +142,7 @@ rawAtlas.onerror = () => { rawAtlas.onerror = null; rawAtlas.src = 'assets/img/a
 rawAtlas.src = 'assets/img/atlas.webp';
 
 // feet point is (0,0) in the current transform
-function drawFrame(name, tilt, bob, sx, sy){
+function drawFrame(name, tilt, bob, sx, sy, who){ // [MP-PUSH]
   if(!atlasImg) return;
   const f = ATLAS[name];
   ctx.save();
@@ -150,7 +150,7 @@ function drawFrame(name, tilt, bob, sx, sy){
   ctx.scale(sx, sy);
   ctx.translate(0, -45); ctx.rotate(tilt); ctx.translate(0, 45);
   ctx.drawImage(atlasImg, f.x, f.y, f.w, f.h, -f.ax * f.s, -f.ay * f.s, f.w * f.s, f.h * f.s);
-  drawSantaHat(name, f);
+  drawSantaHat(name, f, who);
   ctx.restore();
 }
 
@@ -556,10 +556,11 @@ function distToRect(rect, x, y){
 // Якщо палець уже на кнопці (prevBtn), тримаємо її, доки палець
 // не стане ближче до іншої кнопки (гістерезис).
 function hitTestButton(x, y, prevBtn){
+  if(x >= window.innerWidth * 0.7) return { btn:'jump', exact:true }; // [JUMP-ZONE]
   candidatePool.length = 0;
   for(const name of BUTTON_NAMES){
     const rect = btnRects[name];
-    if(!rect) continue;
+    if(!rect || name === 'jump') continue;
     const pad = name === 'jump' ? TOUCH_PAD_JUMP : TOUCH_PAD;
     const d = distToRect(rect, x, y);
     if(d <= pad){
@@ -994,7 +995,7 @@ function pickCustomerForShop(shopX){
   candidatePool.length = 0;
   for(const c of customers){
     const dist = Math.abs(c.x - shopX);
-    if(!targetedCustomers.has(c) && dist >= 600 && dist <= 2700) candidatePool.push(c);
+    if(dist >= 600 && dist <= 2700) candidatePool.push(c); // [SHARED-CUSTOMERS]
   }
   if(!candidatePool.length) return null;
   return candidatePool[(Math.random()*candidatePool.length)|0];
@@ -1388,7 +1389,7 @@ function enemyPlan(fromS, fromX, toS, toX){
 function enemyServable(shop, si){
   for(let ci = 0; ci < customers.length; ci++){
     const c = customers[ci], d = Math.abs(c.x - shop.x);
-    if(targetedCustomers.has(c) || d < 600 || d > 2700) continue;
+    if(d < 600 || d > 2700) continue; // [SHARED-CUSTOMERS]
     if(enemyNav && enemyNav.reach.get(si * 16 + ci)) return true;
   }
   return false;
@@ -1397,7 +1398,7 @@ function enemyPickCustomer(shop, si){
   const list = [];
   for(let ci = 0; ci < customers.length; ci++){
     const c = customers[ci], d = Math.abs(c.x - shop.x);
-    if(targetedCustomers.has(c) || d < 600 || d > 2700) continue;
+    if(d < 600 || d > 2700) continue; // [SHARED-CUSTOMERS]
     if(enemyNav && enemyNav.reach.get(si * 16 + ci)) list.push(c);
   }
   return list.length ? list[(Math.random() * list.length) | 0] : null;
@@ -1611,7 +1612,19 @@ function updateEnemy(dt){
       }
       if(enemy.y > H + 200){ enemyRespawn(); return; }
     }
-    if(stompBounce()) enemy.stunT = 2;   // re-stomp restarts the freeze
+    if(stompBounce()){ enemy.stunT = 2; return; }   // re-stomp restarts the freeze
+    // [HALF-KB-THAW] walking into a frozen enemy pushes him and thaws him
+    const side = Math.sign(enemy.x - P.x) || Math.sign(P.vx);
+    if(Math.abs(P.x - enemy.x) < 58 && Math.abs(P.y - enemy.y) < 85 &&
+       P.y > enemy.y - 60 && Math.abs(P.vx) > 20 && Math.sign(P.vx) === side){
+      enemy.stunT = 0; enemy.freezeT = 0;
+      enemy.vx = side * Math.min(390, Math.max(190, Math.abs(P.vx) * 0.625));
+      enemy.vy = -160; enemy.onGround = false; enemy.plan = null; enemy.planFrom = null;
+      enemy.knockT = 0.5;
+      enemy.pushCooldown = 0.8;
+      P.vx *= 0.9;
+      sfx.bump();
+    }
     return;
   }
   enemy.animT += dt;
@@ -1669,7 +1682,8 @@ function updateEnemy(dt){
   }
 
   const spd = enemySpeed();
-  if(enemy.onGround && !jumped){
+  if(enemy.knockT > 0) enemy.knockT -= dt;
+  if(enemy.onGround && !jumped && !(enemy.knockT > 0)){
     const targetVx = enemy.freezeT > 0 ? 0 : moveDir * spd;
     enemy.vx += (targetVx - enemy.vx) * Math.min(1, 7 * dt);
     if(moveDir) enemy.facing = moveDir;
@@ -1741,13 +1755,29 @@ function updateEnemy(dt){
     enemy.pushCooldown = 0;
     return;
   }
+  // [RIVAL-SPEED] a faster player is never pushed; ramming him knocks him away
+  if(nearX && nearY && enemy.pushCooldown <= 0 && Math.abs(P.vx) > Math.abs(enemy.vx) + 20){
+    const toHim = Math.sign(enemy.x - P.x) || Math.sign(P.vx);
+    if(Math.sign(P.vx) === toHim){
+      enemy.vx = toHim * Math.min(390, Math.max(190, Math.abs(P.vx) * 0.625));
+      enemy.freezeT = 0;
+      enemy.vy = -160; enemy.onGround = false; enemy.plan = null; enemy.planFrom = null;
+      enemy.knockT = 0.5; // no steering, so the momentum is kept
+      enemy.pushCooldown = 0.8;
+      P.vx *= 0.9;
+      sfx.bump();
+      for(let i = 0; i < 8; i++) spawnParticle((P.x + enemy.x) / 2, P.y - 40, '#ffcc66', 120);
+    }
+    return;
+  }
   if(nearX && nearY && enemy.pushCooldown <= 0){
     enemy.attackT = 0.5;
     const pushDir = Math.sign(P.x - enemy.x) || enemy.facing;
-    P.vx = pushDir * 520;
-    P.vy = Math.min(P.vy, -320);
+    P.vx = pushDir * 260;
+    P.vy = Math.min(P.vy, -160);
+    enemy.freezeT = 0;
     P.onGround = false; P.standOn = null;
-    enemy.vx = -pushDir * 160;
+    enemy.vx = -pushDir * 80;
     enemy.pushCooldown = 1.0;
     sfx.bump();
     for(let i = 0; i < 8; i++)
@@ -2074,7 +2104,7 @@ function drawSky(){
     skyGrad.addColorStop(1,seasonPal.sky[2]);
   }
   ctx.fillStyle = skyGrad;
-  ctx.fillRect(0,0,W,H);
+  ctx.fillRect(0,-H,W,3*H); // [SKY-FILL]
   ctx.fillStyle = seasonPal.sun;
   ctx.beginPath(); ctx.arc(W-110, 80, 38, 0, 7); ctx.fill();
   ctx.fillStyle = 'rgba(255,255,255,0.75)';
@@ -2286,7 +2316,12 @@ function drawZoneLabel(text, cx, base, h, rgb){
 function drawShop(s){
   if(s.x + 90 < camX - 60 || s.x - 90 > camX + W + 60) return;
   const y = GROUND_Y;
-  if (s.pending.length > 0) drawZoneFrame(s.x, y, 146, 156, 10, ZONE_YELLOW);
+  const glow = orders.length < CAPACITY ? 1 : 0.25; // [FULL-HALF-YELLOW] dimmed while the bag is full
+  if (s.pending.length > 0) {
+    ctx.save(); ctx.globalAlpha *= glow;
+    drawZoneFrame(s.x, y, 146, 156, 10, ZONE_YELLOW);
+    ctx.restore();
+  }
   ctx.fillStyle='#c0563b'; ctx.fillRect(s.x-70, y-150, 140, 150);
   ctx.strokeStyle='#7c3320'; ctx.lineWidth=3; ctx.strokeRect(s.x-70, y-150, 140, 150);
   ctx.fillStyle='#f5e9d5'; ctx.fillRect(s.x-50, y-95, 44, 60); ctx.fillRect(s.x+8, y-95, 44, 60);
@@ -2295,7 +2330,9 @@ function drawShop(s){
     ctx.fillRect(s.x-70+i*20, y-150, 20, 22); }
   snowCap(s.x-73, y-156, 146, 7);
   if (s.pending.length > 0) {
+    ctx.save(); ctx.globalAlpha *= glow;
     drawZoneLabel('PICKUP', s.x, y, 168, ZONE_YELLOW);
+    ctx.restore();
   }
 }
 
@@ -2374,12 +2411,12 @@ const HAT_POS = {   // enemy hat angle flipped
   wave1: [66, 8, 30, -0.15]
 };
 // called from drawFrame, so the hat follows facing, tilt, bob, squash and alpha
-function drawSantaHat(name, f){
+function drawSantaHat(name, f, who){ // [MP-PUSH]
   const h = HAT_POS[name];
   if(season !== 'winter' || !h) return;
   const w = h[2];
   // hat tail sway: lifts with speed, flutters at the same rate as the riding bob
-  const c = name === 'ride' ? P : enemy;
+  const c = who || (name === 'ride' ? P : enemy);
   const v = Math.min(1, Math.abs(c.vx) / MAX_SPD);
   const lift = v * (-0.28 + 0.06 * Math.sin(c.animT * 14));
   ctx.save();
@@ -2431,7 +2468,10 @@ function drawRider(){
   if(P.lockT > 0) ctx.globalAlpha = Math.floor(shiftT * 8) % 2 ? 0.45 : 0.85;
   ctx.translate(P.x, P.y);
   ctx.scale(P.facing, 1);
-  drawFrame('ride', tilt, bob, sx, sy);
+  // [CHAR-PICK]
+  const vlad = !!(globalThis.MP && globalThis.MP.active && globalThis.MP.char === 'vlad');
+  const frame = !vlad ? 'ride' : (!P.onGround || spd > 15) ? 'move' : 'idle';
+  drawFrame(frame, tilt, bob, sx, sy, P);
   ctx.restore();
 }
 
@@ -3194,14 +3234,13 @@ document.addEventListener('fullscreenchange', () => {
     pickCustomerForShop = function(shopX){
       var t = origPick(shopX);
       if(t) return t;
-      var free = [], far = [];
+      var far = []; // [SHARED-CUSTOMERS]
       for(var i = 0; i < customers.length; i++){
         var c = customers[i];
         if(Math.abs(c.x - shopX) < 600) continue;
         far.push(c);
-        if(!targetedCustomers.has(c)) free.push(c);
       }
-      var pool = free.length ? free : far;
+      var pool = far;
       return pool.length ? pool[(Math.random() * pool.length) | 0] : null;
     };
   }

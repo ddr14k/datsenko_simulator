@@ -190,7 +190,7 @@ function drawSky(){
     skyGrad.addColorStop(1,seasonPal.sky[2]);
   }
   ctx.fillStyle = skyGrad;
-  ctx.fillRect(0,0,W,H);
+  ctx.fillRect(0,-H,W,3*H); // [SKY-FILL]
   ctx.fillStyle = seasonPal.sun;
   ctx.beginPath(); ctx.arc(W-110, 80, 38, 0, 7); ctx.fill();
   ctx.fillStyle = 'rgba(255,255,255,0.75)';
@@ -402,7 +402,12 @@ function drawZoneLabel(text, cx, base, h, rgb){
 function drawShop(s){
   if(s.x + 90 < camX - 60 || s.x - 90 > camX + W + 60) return;
   const y = GROUND_Y;
-  if (s.pending.length > 0) drawZoneFrame(s.x, y, 146, 156, 10, ZONE_YELLOW);
+  const glow = orders.length < CAPACITY ? 1 : 0.25; // [FULL-HALF-YELLOW] dimmed while the bag is full
+  if (s.pending.length > 0) {
+    ctx.save(); ctx.globalAlpha *= glow;
+    drawZoneFrame(s.x, y, 146, 156, 10, ZONE_YELLOW);
+    ctx.restore();
+  }
   ctx.fillStyle='#c0563b'; ctx.fillRect(s.x-70, y-150, 140, 150);
   ctx.strokeStyle='#7c3320'; ctx.lineWidth=3; ctx.strokeRect(s.x-70, y-150, 140, 150);
   ctx.fillStyle='#f5e9d5'; ctx.fillRect(s.x-50, y-95, 44, 60); ctx.fillRect(s.x+8, y-95, 44, 60);
@@ -411,7 +416,9 @@ function drawShop(s){
     ctx.fillRect(s.x-70+i*20, y-150, 20, 22); }
   snowCap(s.x-73, y-156, 146, 7);
   if (s.pending.length > 0) {
+    ctx.save(); ctx.globalAlpha *= glow;
     drawZoneLabel('PICKUP', s.x, y, 168, ZONE_YELLOW);
+    ctx.restore();
   }
 }
 
@@ -490,12 +497,12 @@ const HAT_POS = {   // enemy hat angle flipped
   wave1: [66, 8, 30, -0.15]
 };
 // called from drawFrame, so the hat follows facing, tilt, bob, squash and alpha
-function drawSantaHat(name, f){
+function drawSantaHat(name, f, who){ // [MP-PUSH]
   const h = HAT_POS[name];
   if(season !== 'winter' || !h) return;
   const w = h[2];
   // hat tail sway: lifts with speed, flutters at the same rate as the riding bob
-  const c = name === 'ride' ? P : enemy;
+  const c = who || (name === 'ride' ? P : enemy);
   const v = Math.min(1, Math.abs(c.vx) / MAX_SPD);
   const lift = v * (-0.28 + 0.06 * Math.sin(c.animT * 14));
   ctx.save();
@@ -547,7 +554,10 @@ function drawRider(){
   if(P.lockT > 0) ctx.globalAlpha = Math.floor(shiftT * 8) % 2 ? 0.45 : 0.85;
   ctx.translate(P.x, P.y);
   ctx.scale(P.facing, 1);
-  drawFrame('ride', tilt, bob, sx, sy);
+  // [CHAR-PICK]
+  const vlad = !!(globalThis.MP && globalThis.MP.active && globalThis.MP.char === 'vlad');
+  const frame = !vlad ? 'ride' : (!P.onGround || spd > 15) ? 'move' : 'idle';
+  drawFrame(frame, tilt, bob, sx, sy, P);
   ctx.restore();
 }
 

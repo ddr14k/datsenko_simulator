@@ -81,7 +81,7 @@ rawAtlas.onerror = () => { rawAtlas.onerror = null; rawAtlas.src = 'assets/img/a
 rawAtlas.src = 'assets/img/atlas.webp';
 
 // feet point is (0,0) in the current transform
-function drawFrame(name, tilt, bob, sx, sy){
+function drawFrame(name, tilt, bob, sx, sy, who){ // [MP-PUSH]
   if(!atlasImg) return;
   const f = ATLAS[name];
   ctx.save();
@@ -89,7 +89,7 @@ function drawFrame(name, tilt, bob, sx, sy){
   ctx.scale(sx, sy);
   ctx.translate(0, -45); ctx.rotate(tilt); ctx.translate(0, 45);
   ctx.drawImage(atlasImg, f.x, f.y, f.w, f.h, -f.ax * f.s, -f.ay * f.s, f.w * f.s, f.h * f.s);
-  drawSantaHat(name, f);
+  drawSantaHat(name, f, who);
   ctx.restore();
 }
 

@@ -553,14 +553,13 @@ document.addEventListener('fullscreenchange', () => {
     pickCustomerForShop = function(shopX){
       var t = origPick(shopX);
       if(t) return t;
-      var free = [], far = [];
+      var far = []; // [SHARED-CUSTOMERS]
       for(var i = 0; i < customers.length; i++){
         var c = customers[i];
         if(Math.abs(c.x - shopX) < 600) continue;
         far.push(c);
-        if(!targetedCustomers.has(c)) free.push(c);
       }
-      var pool = free.length ? free : far;
+      var pool = far;
       return pool.length ? pool[(Math.random() * pool.length) | 0] : null;
     };
   }

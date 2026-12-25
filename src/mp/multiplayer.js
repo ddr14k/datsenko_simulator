@@ -45,18 +45,22 @@ let race = 0, finishT = 0, shown = false, hostState = null, decideAt = 0;
 let lostSince = 0, hadLive = false, backoff = 1, busy = false, note = '';
 
 const css = document.createElement('style');
-css.textContent = `
-#mpOpen{position:absolute;left:50%;bottom:max(10px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:5;padding:9px 22px;font-size:15px}
-#mpScreen{position:fixed;inset:0;z-index:40;display:none;align-items:center;justify-content:center;background:rgba(8,10,16,.82);color:#fff;touch-action:pan-y;overflow:auto}
-#mpBox{width:min(360px,92vw);max-height:94vh;overflow:auto;display:flex;flex-direction:column;gap:8px;text-align:center}
-#mpBox input{padding:10px;border-radius:10px;border:2px solid #FFC107;background:#161a2b;color:#fff;font-size:16px;text-align:center;user-select:text;-webkit-user-select:text}
-#mpBox button{padding:9px 16px;font-size:15px}
-#mpList div{padding:2px;font-weight:700}
-#mpStatus{font-size:13px;color:#ffd54f}
-#mpNet{font:11px/1.5 ui-monospace,monospace;text-align:left;white-space:pre-wrap;background:#0d1020;border-radius:8px;padding:6px 8px;display:none}
-#mpHud{position:absolute;right:12px;top:calc(env(safe-area-inset-top,0px) + 72px);display:none;text-align:right;font:800 12px/1.5 sans-serif;text-shadow:0 0 3px #000,1px 1px 0 #000}
-body.mp-on #rivalBar,body.mp-on #startBtn,body.mp-on #restartBtn,body.mp-on #playAgainBtn{display:none!important}
-body.mp-on #mpHud{display:block}
+css.textContent = `/* [MP-UI] */
+#mpScreen{position:fixed;z-index:60;display:none}
+/* [MP-SETTINGS-UI] */
+#mpBox input{box-sizing:border-box;min-width:0;width:150px;padding:8px 12px;border:none;border-radius:9px;background:transparent;color:#e8eaf0;font:800 13px/1 ui-monospace,monospace;text-align:center;user-select:text;-webkit-user-select:text}
+#mpBox .set-label{text-align:left}
+#mpCode{padding:8px 12px;color:#FFC107;font:800 13px/1 ui-monospace,monospace;letter-spacing:2px;user-select:text;-webkit-user-select:text}
+#mpBox .settings-actions{flex-wrap:wrap}
+#mpBox button{flex:none}
+#mpBox button:disabled{opacity:.45;cursor:default}
+#mpList div{padding:2px;text-align:left;color:#e8eaf0;font:600 15px/1.3 "Segoe UI",Arial,sans-serif}
+#mpStatus{color:#9aa0ad;font:400 12px/1.3 "Segoe UI",Arial,sans-serif}
+#mpStatus:empty{display:none}
+#mpNet{font:11px/1.5 ui-monospace,monospace;text-align:left;white-space:pre-wrap;background:#262a35;border-radius:12px;padding:8px 10px;display:none}
+body.mp-on #rivalBar,body.mp-on #startBtn,body.mp-on #restartBtn,body.mp-on #playAgainBtn,body.mp-on #stats .rv-row:has(#rvFoe){display:none!important}
+body:not(.mp-on) .mp-row{display:none!important}
+#stats .mp-row .rv-name{overflow:hidden;text-overflow:ellipsis}
 #mpBack{display:none;margin-top:8px}
 body.mp-on #mpBack{display:inline-block}`;
 document.head.appendChild(css);
@@ -66,33 +70,80 @@ function el(tag, props, parent){
   if(parent) parent.appendChild(e);
   return e;
 }
-const column = 'display:flex;flex-direction:column;gap:8px';
-const openBtn = el('button', {id:'mpOpen', textContent:'Multiplayer'}, $('startScreen'));
-const screenEl = el('div', {id:'mpScreen'}, document.body);
-const box = el('div', {id:'mpBox'}, screenEl);
-el('h2', {textContent:'Online race'}, box);
+const column = 'display:flex;flex-direction:column;gap:16px';
+const openBtn = el('button', {id:'mpOpen', textContent:'Multiplayer'}, $('startBottomHalf'));
+const screenEl = el('div', {id:'mpScreen', className:'screen'}, document.body);
+el('div', {className:'dim-overlay'}, screenEl);
+const panel = el('div', {id:'mpBox', className:'settings-panel'}, screenEl);
+const box = el('div', {className:'settings-scroll'}, panel);
+el('h2', {textContent:'\u{1F310} Online race'}, box);
 const setup = el('div', {}, box);
 setup.style.cssText = column;
-const nameIn = el('input', {placeholder:'Your name', maxLength:16}, setup);
-const createBtn = el('button', {textContent:'Create room'}, setup);
-const codeIn = el('input', {placeholder:'Room code', maxLength:6, autocapitalize:'characters'}, setup);
-const joinBtn = el('button', {textContent:'Join room'}, setup);
+const row = label => {
+  const r = el('div', {className:'set-row'}, setup);
+  el('div', {className:'set-label', textContent:label}, r);
+  return r;
+};
+const seg = parent => el('div', {className:'seg'}, parent);
+const nameIn = el('input', {placeholder:'Your name', maxLength:16}, seg(row('Name')));
+const createBtn = el('button', {textContent:'Create room', className:'btn-primary'});
+const joinSeg = seg(row('Room code'));
+const codeIn = el('input', {placeholder:'Room code', maxLength:6, autocapitalize:'characters'}, joinSeg);
+const joinBtn = el('button', {textContent:'JOIN', className:'seg-btn active'}, joinSeg);
+codeIn.style.width = '110px';
+/* [CHAR-PICK] */
+let char = (store('sessionStorage', 'gr_char') || store('localStorage', 'gr_char')) === 'vlad' ? 'vlad' : 'dan';
+const charRow = el('div', {className:'set-row'}, box);
+el('div', {className:'set-label', textContent:'Character'}, charRow);
+const charSeg = el('div', {className:'seg'}, charRow);
+const charBtns = [['dan', 'DAN'], ['vlad', 'VLADIMIR X']].map(([id, label]) => {
+  const b = el('button', {type:'button', textContent:label, className:'seg-btn'}, charSeg);
+  const mark = () => { b.classList.toggle('active', char === id); b.setAttribute('aria-pressed', String(char === id)); };
+  b.onclick = () => {
+    char = id;
+    store('sessionStorage', 'gr_char', id); store('localStorage', 'gr_char', id);
+    charBtns.forEach(m => m());
+  };
+  return mark;
+});
+charBtns.forEach(m => m());
 const lobby = el('div', {}, box);
 lobby.style.cssText = column;
-const title = el('h3', {}, lobby);
-title.style.cssText = 'user-select:text;-webkit-user-select:text';
+const lobbyRow = label => {
+  const r = el('div', {className:'set-row'}, lobby);
+  el('div', {className:'set-label', textContent:label}, r);
+  return seg(r);
+};
+const title = el('div', {id:'mpCode'}, lobbyRow('Room code'));
+const linkBtn = el('button', {textContent:'COPY', className:'seg-btn active'}, lobbyRow('Invite link'));
+const retryBtn = el('button', {textContent:'RECONNECT', className:'seg-btn active'}, lobbyRow('Connection'));
 const list = el('div', {id:'mpList'}, lobby);
-const startRace = el('button', {textContent:'Start race'}, lobby);
-const linkBtn = el('button', {textContent:'Copy invite link', className:'ghost'}, lobby);
-const retryBtn = el('button', {textContent:'Reconnect', className:'ghost'}, lobby);
-const leaveBtn = el('button', {textContent:'Leave room', className:'ghost'}, lobby);
+const startRace = el('button', {textContent:'Start race', className:'btn-primary'});
+const leaveBtn = el('button', {textContent:'Leave room', className:'btn-ghost'});
 const status = el('div', {id:'mpStatus'}, box);
 const net = el('div', {id:'mpNet'}, box);
-const closeBtn = el('button', {textContent:'Close', className:'ghost'}, box);
-const hud = el('div', {id:'mpHud'}, $('hud'));
+const actions = el('div', {className:'settings-actions'}, box);
+const closeBtn = el('button', {textContent:'Close', className:'btn-ghost'}, actions);
+actions.append(leaveBtn, createBtn, startRace);
 const backBtn = el('button', {id:'mpBack', textContent:'Back to lobby'}, $('endScreen'));
-nameIn.value = store('localStorage', 'gr_mpname') || '';
-screenEl.addEventListener('keydown', e => e.stopPropagation()); // typing must not drive the game
+/* [MP-NAME] */
+const readName = () => {
+  try {
+    const hit = document.cookie.match(/(?:^|;\s*)gr_mpname=([^;]*)/);
+    if(hit) return decodeURIComponent(hit[1]).slice(0, 16);
+  } catch(e) {}
+  return location.protocol === 'file:' ? store('localStorage', 'gr_mpname') || '' : '';
+};
+const saveName = () => {
+  const name = nameIn.value.trim().slice(0, 16);
+  document.cookie = 'gr_mpname=' + encodeURIComponent(name) + '; path=/; SameSite=Lax; max-age=' + (name ? 31536000 : 0);
+  if(location.protocol === 'file:') store('localStorage', 'gr_mpname', name);
+};
+nameIn.value = readName();
+nameIn.addEventListener('input', saveName);
+// modal events must not reach the game's window handlers (they block focus, typing and paste)
+for(const type of ['pointerdown', 'touchstart', 'keydown', 'contextmenu'])
+  screenEl.addEventListener(type, e => e.stopPropagation());
 
 const myName = () => nameIn.value.trim().slice(0, 16) || 'Rider';
 const fresh = at => Date.now() - at < STALE_MS;
@@ -107,8 +158,11 @@ function refresh(){
   setup.style.display = code ? 'none' : 'flex';
   lobby.style.display = code ? 'flex' : 'none';
   net.style.display = code ? 'block' : 'none';
+  createBtn.style.display = code ? 'none' : '';
+  leaveBtn.style.display = code ? '' : 'none';
+  if(!code) startRace.style.display = 'none';
   if(!code){ status.textContent = note; return; }
-  title.textContent = 'Room code: ' + code;
+  title.textContent = code;
   const rows = [myName() + ' (you)' + (isHost ? ' - host' : '')];
   for(const q of peers.values()) rows.push(q.n + (q.h ? ' - host' : '') + ' - ' + route(q));
   list.replaceChildren(...rows.map(t => el('div', {textContent:t})));
@@ -121,16 +175,22 @@ function refresh(){
 }
 
 function updateHud(){
-  const rows = [[myName(), delivered, '#7CFC90']];
+  const stats = $('stats');
+  const old = stats.querySelectorAll('.mp-row');
   let i = 0;
-  for(const q of peers.values()) rows.push([q.n + ' [' + route(q) + ']', q.d, COLORS[i++ % COLORS.length]]);
-  const up = [...peers.values()].filter(live).length;
-  rows.push([!navigator.onLine ? 'OFFLINE' : up ? 'connected: ' + up : 'reconnecting...', null, up ? '#fff' : '#ff8a80']);
-  hud.replaceChildren(...rows.map(([n, d, color]) => {
-    const row = el('div', {textContent: d === null ? n : n + '  ' + d + '/10'});
-    row.style.color = color;
-    return row;
-  }));
+  const rows = [...peers.values()].map(q => {
+    const color = COLORS[i++ % COLORS.length];
+    const line = el('div', {className:'rv-row mp-row'});
+    line.style.opacity = live(q) ? 1 : 0.5;
+    el('span', {className:'rv-name', textContent:q.n}, line);
+    const fill = el('i', {className:'rv-fill'}, el('div', {className:'rv-track'}, line));
+    fill.style.cssText = 'width:' + Math.min(100, q.d * 10) + '%;background:' + color;
+    el('b', {className:'rv-num', textContent:Math.min(q.d, 10) + '/10'}, line);
+    return line;
+  });
+  old.forEach(line => line.remove());
+  stats.append(...rows);
+  if(old.length !== rows.length && window.fitHud) window.fitHud();
 }
 
 /* ---------- diagnostics ---------- */
@@ -385,8 +445,9 @@ async function rejoin(){
 }
 
 function packet(){
-  return { u:uid, b:boot, q:++seq, n:myName(), h:isHost, r:race, t:finishT,
-           x:Math.round(P.x), y:Math.round(P.y), f:P.facing, d:delivered,
+  return { u:uid, b:boot, q:++seq, c:char, n:myName(), h:isHost, r:race, t:finishT,
+           x:Math.round(P.x), y:Math.max(0, Math.round(GROUND_Y - P.y)), f:P.facing, d:delivered, vx:Math.round(P.vx),
+           gd:!!P.onGround, mx:P.standOn ? Math.round(P.x - mover.x) : null,
            on:$('startScreen').style.display === 'none', g:isHost ? hostState : null };
 }
 
@@ -418,8 +479,9 @@ function receive(m, via){
   q[via === 'relay' ? 'relayAt' : 'p2pAt'] = q.last;
   // the same packet arrives once per path: keep only the newest
   if(m.b < q.b || (m.b === q.b && m.q <= q.q)) return;
-  Object.assign(q, { b:m.b, q:m.q, n:String(m.n).slice(0, 16), h:!!m.h, r:Number(m.r) || 0, t:Number(m.t) || 0,
-                     x:m.x, y:m.y, f:m.f < 0 ? -1 : 1, d:Number(m.d) || 0, on:!!m.on, nr:!!m.nr });
+  Object.assign(q, { c:m.c === 'vlad' ? 'vlad' : 'dan', b:m.b, q:m.q, n:String(m.n).slice(0, 16), h:!!m.h, r:Number(m.r) || 0, t:Number(m.t) || 0,
+                     x:m.x, y:Math.max(0, m.y), gd:!!m.gd, mx:Number.isFinite(m.mx) ? m.mx : null, at:Date.now(), f:m.f < 0 ? -1 : 1, d:Number(m.d) || 0, on:!!m.on, nr:!!m.nr, u:m.u, vx:Number(m.vx) || 0 });
+  q.seenAt = Date.now();
   if(q.h && !isHost) follow(m.g);
 }
 
@@ -474,6 +536,7 @@ function applyWinner(w){
 
 const MP = window.MP = {
   active: false,
+  get char(){ return char; },
   onFinish(winner){
     if(!this.active || winner === 'enemy') return;
     finishT = shiftT;
@@ -485,24 +548,33 @@ const MP = window.MP = {
     for(const q of peers.values()){
       const color = COLORS[i++ % COLORS.length];
       if(!q.on || q.r !== race || !live(q)) continue;
-      if(q.sx === null || Math.abs(q.x - q.sx) > 300){ q.sx = q.x; q.sy = q.y; }
-      q.sx += (q.x - q.sx) * 0.2;
-      q.sy += (q.y - q.sy) * 0.2;
+      const x = q.mx === null ? q.x : mover.x + q.mx;
+      if(q.sx === null || Math.abs(x - q.sx) > 300){ q.sx = x; q.sy = q.y; }
+      q.sx = q.mx === null ? q.sx + (x - q.sx) * 0.2 : x;
+      let alt = q.y;
+      // no fresh airborne update: drop to the surface below instead of hanging
+      if(!q.gd && Date.now() - q.at > 300)
+        alt = Math.max(0, ...plats.concat(mover).filter(p => q.sx >= p.x && q.sx <= p.x + p.w && GROUND_Y - p.y <= q.sy + 1).map(p => GROUND_Y - p.y));
+      q.sy = q.gd ? alt : Math.max(0, q.sy + (alt - q.sy) * 0.3);
       ctx.save();
       ctx.globalAlpha = 0.65;
-      ctx.translate(q.sx, q.sy);
+      ctx.translate(q.sx, GROUND_Y - q.sy);
       ctx.save();
       ctx.scale(q.f, 1);
-      drawFrame('ride', 0, 0, 1, 1);
+      const vlad = q.c === 'vlad', moving = !q.gd || Math.abs(q.vx) > 25;
+      drawFrame(vlad ? (moving ? 'move' : 'idle') : 'ride', 0,
+                vlad && q.gd && moving ? Math.abs(Math.sin(Date.now() / 1000 * 14)) * 1.5 : 0, 1, 1,
+                {vx:q.vx, animT:Date.now() / 1000});
       ctx.restore();
       ctx.globalAlpha = 1;
       ctx.font = 'bold 14px sans-serif';
       ctx.textAlign = 'center';
       ctx.lineWidth = 3;
       ctx.strokeStyle = '#000';
-      ctx.strokeText(q.n, 0, -108);
+      const labelY = vlad ? -126 : -108;
+      ctx.strokeText(q.n, 0, labelY);
       ctx.fillStyle = color;
-      ctx.fillText(q.n, 0, -108);
+      ctx.fillText(q.n, 0, labelY);
       ctx.restore();
     }
   }
@@ -514,7 +586,7 @@ function enter(roomCode, host, restored){
   if(!window.isSecureContext){ note = 'Open the game via https or http://localhost.'; refresh(); return; }
   code = roomCode; isHost = host; hostState = restored || null;
   race = 0; finishT = 0; note = ''; lostSince = 0; hadLive = false; backoff = 1; events.length = 0;
-  store('localStorage', 'gr_mpname', myName());
+  saveName();
   document.body.classList.add('mp-on');
   MP.active = true;
   save();
@@ -526,6 +598,11 @@ function enter(roomCode, host, restored){
 function leave(){
   if($('startScreen').style.display === 'none') $('menuBtn').click();
   code = ''; isHost = false; hostState = null; race = 0; note = '';
+  finishT = 0; shown = false; decideAt = 0; lostSince = 0; hadLive = false; backoff = 1;
+  lastSent = ''; relaySig = ''; relayKey = null; relayTopic = ''; ice = 'not checked'; events.length = 0;
+  codeIn.value = ''; linkBtn.textContent = 'COPY';
+  for(const name in signal) delete signal[name];
+  document.querySelectorAll('.mp-row').forEach(row => row.remove());
   save();
   peers.clear();
   peerStats.clear();
@@ -565,10 +642,10 @@ addEventListener('online', () => { log('network is back'); rejoin(); });
 addEventListener('offline', () => log('network lost'));
 document.addEventListener('visibilitychange', () => { if(!document.hidden && ![...peers.values()].some(live)) rejoin(); });
 addEventListener('pagehide', () => { for(const l of links) l.room.leave(); });
-addEventListener('pageshow', e => { if(e.persisted) rejoin(); });
+addEventListener('pageshow', e => { if(e.persisted) location.reload(); });
 
 openBtn.onclick = show;
-closeBtn.onclick = hide;
+closeBtn.onclick = () => { /* [MP-CLOSE] */ if(code) leave(); note = ''; hide(); };
 leaveBtn.onclick = leave;
 retryBtn.onclick = () => { note = ''; startRelay(); rejoin(); };
 linkBtn.onclick = () => {
@@ -576,7 +653,7 @@ linkBtn.onclick = () => {
   for(const k of ['turn', 'turnuser', 'turnpass', 'turnapi']) url.searchParams.delete(k);
   url.searchParams.set('room', code);
   if(setting('relay')) url.searchParams.set('relay', setting('relay'));
-  navigator.clipboard.writeText(url.href).then(() => { linkBtn.textContent = 'Copied'; }, () => { note = url.href; refresh(); });
+  navigator.clipboard.writeText(url.href).then(() => { linkBtn.textContent = 'COPIED'; }, () => { note = url.href; refresh(); });
 };
 createBtn.onclick = () => {
   const abc = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -598,8 +675,28 @@ startRace.onclick = () => {
 };
 backBtn.onclick = () => { $('menuBtn').click(); show(); };
 
-// rejoin the same room after a page reload
-const old = store('sessionStorage', 'gr_room');
-if(old && old.code) enter(old.code, !!old.isHost, old.hostState);
-else if(query.get('room')){ codeIn.value = query.get('room').toUpperCase().slice(0, 6); show(); }
+/* [MP-REJOIN] after a reload, go back into the room, but only once the game has finished loading */
+const saved = store('sessionStorage', 'gr_room');
+document.body.classList.remove('mp-on');
+hide();
+refresh();
+const invite = (query.get('room') || '').trim().toUpperCase();
+if(invite){ // the parameter is removed, so a later reload relies on the saved room
+  const url = new URL(location.href);
+  url.searchParams.delete('room');
+  history.replaceState(null, '', url.href);
+}
+if(saved && typeof saved.code === 'string' && saved.code.length === 6 && (!invite || invite === saved.code)){
+  const wait = setInterval(() => {
+    if(code){ clearInterval(wait); return; }   // the player already made or joined a room
+    if(!gameReady() || busy) return;
+    clearInterval(wait);
+    show();
+    enter(saved.code, !!saved.isHost, saved.hostState);
+  }, 100);
+} else if(invite){
+  codeIn.value = invite.slice(0, 6);
+  show();
+  joinBtn.onclick();
+}
 })();

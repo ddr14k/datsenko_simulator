@@ -177,7 +177,7 @@ function pickCustomerForShop(shopX){
   candidatePool.length = 0;
   for(const c of customers){
     const dist = Math.abs(c.x - shopX);
-    if(!targetedCustomers.has(c) && dist >= 600 && dist <= 2700) candidatePool.push(c);
+    if(dist >= 600 && dist <= 2700) candidatePool.push(c); // [SHARED-CUSTOMERS]
   }
   if(!candidatePool.length) return null;
   return candidatePool[(Math.random()*candidatePool.length)|0];

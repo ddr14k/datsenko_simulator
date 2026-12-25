@@ -306,7 +306,7 @@ function enemyPlan(fromS, fromX, toS, toX){
 function enemyServable(shop, si){
   for(let ci = 0; ci < customers.length; ci++){
     const c = customers[ci], d = Math.abs(c.x - shop.x);
-    if(targetedCustomers.has(c) || d < 600 || d > 2700) continue;
+    if(d < 600 || d > 2700) continue; // [SHARED-CUSTOMERS]
     if(enemyNav && enemyNav.reach.get(si * 16 + ci)) return true;
   }
   return false;
@@ -315,7 +315,7 @@ function enemyPickCustomer(shop, si){
   const list = [];
   for(let ci = 0; ci < customers.length; ci++){
     const c = customers[ci], d = Math.abs(c.x - shop.x);
-    if(targetedCustomers.has(c) || d < 600 || d > 2700) continue;
+    if(d < 600 || d > 2700) continue; // [SHARED-CUSTOMERS]
     if(enemyNav && enemyNav.reach.get(si * 16 + ci)) list.push(c);
   }
   return list.length ? list[(Math.random() * list.length) | 0] : null;
@@ -529,7 +529,19 @@ function updateEnemy(dt){
       }
       if(enemy.y > H + 200){ enemyRespawn(); return; }
     }
-    if(stompBounce()) enemy.stunT = 2;   // re-stomp restarts the freeze
+    if(stompBounce()){ enemy.stunT = 2; return; }   // re-stomp restarts the freeze
+    // [HALF-KB-THAW] walking into a frozen enemy pushes him and thaws him
+    const side = Math.sign(enemy.x - P.x) || Math.sign(P.vx);
+    if(Math.abs(P.x - enemy.x) < 58 && Math.abs(P.y - enemy.y) < 85 &&
+       P.y > enemy.y - 60 && Math.abs(P.vx) > 20 && Math.sign(P.vx) === side){
+      enemy.stunT = 0; enemy.freezeT = 0;
+      enemy.vx = side * Math.min(390, Math.max(190, Math.abs(P.vx) * 0.625));
+      enemy.vy = -160; enemy.onGround = false; enemy.plan = null; enemy.planFrom = null;
+      enemy.knockT = 0.5;
+      enemy.pushCooldown = 0.8;
+      P.vx *= 0.9;
+      sfx.bump();
+    }
     return;
   }
   enemy.animT += dt;
@@ -587,7 +599,8 @@ function updateEnemy(dt){
   }
 
   const spd = enemySpeed();
-  if(enemy.onGround && !jumped){
+  if(enemy.knockT > 0) enemy.knockT -= dt;
+  if(enemy.onGround && !jumped && !(enemy.knockT > 0)){
     const targetVx = enemy.freezeT > 0 ? 0 : moveDir * spd;
     enemy.vx += (targetVx - enemy.vx) * Math.min(1, 7 * dt);
     if(moveDir) enemy.facing = moveDir;
@@ -659,13 +672,29 @@ function updateEnemy(dt){
     enemy.pushCooldown = 0;
     return;
   }
+  // [RIVAL-SPEED] a faster player is never pushed; ramming him knocks him away
+  if(nearX && nearY && enemy.pushCooldown <= 0 && Math.abs(P.vx) > Math.abs(enemy.vx) + 20){
+    const toHim = Math.sign(enemy.x - P.x) || Math.sign(P.vx);
+    if(Math.sign(P.vx) === toHim){
+      enemy.vx = toHim * Math.min(390, Math.max(190, Math.abs(P.vx) * 0.625));
+      enemy.freezeT = 0;
+      enemy.vy = -160; enemy.onGround = false; enemy.plan = null; enemy.planFrom = null;
+      enemy.knockT = 0.5; // no steering, so the momentum is kept
+      enemy.pushCooldown = 0.8;
+      P.vx *= 0.9;
+      sfx.bump();
+      for(let i = 0; i < 8; i++) spawnParticle((P.x + enemy.x) / 2, P.y - 40, '#ffcc66', 120);
+    }
+    return;
+  }
   if(nearX && nearY && enemy.pushCooldown <= 0){
     enemy.attackT = 0.5;
     const pushDir = Math.sign(P.x - enemy.x) || enemy.facing;
-    P.vx = pushDir * 520;
-    P.vy = Math.min(P.vy, -320);
+    P.vx = pushDir * 260;
+    P.vy = Math.min(P.vy, -160);
+    enemy.freezeT = 0;
     P.onGround = false; P.standOn = null;
-    enemy.vx = -pushDir * 160;
+    enemy.vx = -pushDir * 80;
     enemy.pushCooldown = 1.0;
     sfx.bump();
     for(let i = 0; i < 8; i++)

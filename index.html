@@ -153,14 +153,14 @@
     justify-content: center;
   }
   .screen#startScreen { padding: 0; }
-  #startScreen #startBtn { margin-bottom: 0; }
+  #startScreen :is(#startBtn,#mpOpen) { margin-bottom: 0; }
   @media (max-height: 600px) and (orientation: landscape) {
     #startScreen #startLogo { width: clamp(140px, 35vw, 220px); }
-    #startScreen #startBtn { padding: 10px 22px; font-size: clamp(14px, 2.2vw, 18px); }
+    #startScreen :is(#startBtn,#mpOpen) { padding: 10px 22px; font-size: clamp(14px, 2.2vw, 18px); }
   }
   @media (max-height: 450px) and (orientation: landscape) {
     #startScreen #startLogo { width: clamp(120px, 30vw, 180px); }
-    #startScreen #startBtn { padding: 8px 18px; font-size: clamp(13px, 2vw, 16px); }
+    #startScreen :is(#startBtn,#mpOpen) { padding: 8px 18px; font-size: clamp(13px, 2vw, 16px); }
   }
   #startScreen .dim-overlay {
     position:absolute; inset:0; z-index:-1;
@@ -225,7 +225,7 @@
   @media (orientation: portrait) and (max-width: 768px) {
     #rotateWarning { display: flex; }
   }
-  #startScreen #startBtn {
+  #startScreen :is(#startBtn,#mpOpen) {
     background: #fff;
     border: none;
     border-radius: 50px;
@@ -241,14 +241,14 @@
     transition: opacity 1.2s ease 1s, transform .2s ease, background .2s, color .2s;
     flex-shrink: 0;
   }
-  #startScreen.dimmed #startBtn { opacity: 1; }
-  #startScreen #startBtn:hover {
+  #startScreen.dimmed :is(#startBtn,#mpOpen) { opacity: 1; }
+  #startScreen :is(#startBtn,#mpOpen):hover {
     transform: scale(1.03);
     background: #e0e0e0;
     color: #000;
     box-shadow: 0 6px 20px rgba(255,255,255,.4);
   }
-  #startScreen #startBtn:active {
+  #startScreen :is(#startBtn,#mpOpen):active {
     transform: scale(0.97);
   }
   #countdownScreen { z-index:30; background:rgba(8,10,16,.72); pointer-events:none; }
@@ -321,7 +321,7 @@
   width:75%; height:75%; max-width:75%; max-height:75%;
   width:75cqw; height:75cqh; max-width:75cqw; max-height:75cqh;
 }
-#startScreen #startBtn {
+#startScreen :is(#startBtn,#mpOpen) {
   position:static; box-sizing:border-box; margin:0; white-space:nowrap;
   place-self:center; width:auto; max-width:75%; height:auto; max-height:25%; min-height:44px;
   padding:clamp(10px, 3vh, 28px) clamp(20px, 5vw, 56px);
@@ -379,6 +379,25 @@
 .settings-scroll::-webkit-scrollbar-track{background:#262a35;border-radius:8px;margin:16px 0;}
 .settings-scroll::-webkit-scrollbar-thumb{background:#FFC107;border-radius:8px;}
 </style>
+<style>/* [MP-FIX] */
+#startScreen > #startBottomHalf { display:flex; flex-direction:column; justify-content:center; align-items:center; gap:12px; }
+#startScreen :is(#startBtn,#mpOpen) { min-width:min(75%,16em); }
+</style>
+<style>/* [JUMP-ZONE] */
+#btnJump { display:none !important; }
+#jumpZone { position:fixed; top:0; right:0; bottom:0; width:30vw; box-sizing:border-box; pointer-events:none; opacity:0;
+  background:rgba(255,193,7,.22); border-left:3px dashed #FFC107; }
+#jumpZone span { position:absolute; left:50%; transform:translateX(-50%); bottom:max(30px, env(safe-area-inset-bottom));
+  width:clamp(64px, 18vmin, 96px); aspect-ratio:1; display:flex; align-items:center; justify-content:center; border-radius:50%;
+  background:#FFC107; color:#181a20; font:800 clamp(13px, 3.5vmin, 18px)/1 "Segoe UI",Arial,sans-serif; }
+#jumpZone.flash { animation:jumpFlash 2.8s ease-in-out forwards; }
+@keyframes jumpFlash { 0%{opacity:0} 10%,38%,66%{opacity:1} 24%,52%{opacity:.15} 80%{opacity:1} 100%{opacity:0} }
+</style>
+<style>/* [SKY-FILL] never show a dark backdrop or overscroll around the map */
+html, body { overscroll-behavior:none; }
+html, body, #stage, canvas { background-color:#8ea9c4; }
+html[data-bg="summer"], html[data-bg="summer"] body, html[data-bg="summer"] #stage, html[data-bg="summer"] canvas { background-color:#9ec8e6; }
+</style>
 </head>
 <body>
 <div id="rotateWarning" aria-hidden="true">
@@ -406,6 +425,7 @@
       <div class="tbtn" id="btnLeft">←</div>
       <div class="tbtn" id="btnRight">→</div>
     </div>
+    <div id="jumpZone"><span>JUMP</span></div>
     <div class="touch-group touch-right">
       <div class="tbtn jump-btn" id="btnJump">JUMP</div>
     </div>
@@ -481,6 +501,30 @@
   </div>
 </div>
 <!-- fixpatch: скрипти після панелі налаштувань -->
+<!-- [ROTATE-AFTER-LOAD] -->
+<style>html:not([data-game-loaded]) #rotateWarning { display:none !important; }</style>
+<script>
+(function(){
+  var btn = document.getElementById('startBtn');
+  // the loader disables Start while warming up and enables it when done
+  new MutationObserver(function(changes, observer){
+    if(btn.disabled) return;
+    document.documentElement.setAttribute('data-game-loaded', '');
+    observer.disconnect();
+  }).observe(btn, { attributes:true, attributeFilter:['disabled'] });
+})();
+</script>
+<script>/* [JUMP-ZONE] flash when a run starts */
+(function(){
+  var zone = document.getElementById('jumpZone'), count = document.getElementById('countdownScreen'), shown = false;
+  new MutationObserver(function(){
+    var visible = count.style.display !== '' && count.style.display !== 'none';
+    if(visible) zone.classList.remove('flash');
+    else if(shown && document.getElementById('startScreen').style.display === 'none') zone.classList.add('flash');
+    shown = visible;
+  }).observe(count, { attributes:true, attributeFilter:['style'] });
+})();
+</script>
 <!-- [BOOT-LOADER] -->
 <script>
 (function(){

@@ -74,10 +74,11 @@ function distToRect(rect, x, y){
 // Якщо палець уже на кнопці (prevBtn), тримаємо її, доки палець
 // не стане ближче до іншої кнопки (гістерезис).
 function hitTestButton(x, y, prevBtn){
+  if(x >= window.innerWidth * 0.7) return { btn:'jump', exact:true }; // [JUMP-ZONE]
   candidatePool.length = 0;
   for(const name of BUTTON_NAMES){
     const rect = btnRects[name];
-    if(!rect) continue;
+    if(!rect || name === 'jump') continue;
     const pad = name === 'jump' ? TOUCH_PAD_JUMP : TOUCH_PAD;
     const d = distToRect(rect, x, y);
     if(d <= pad){
